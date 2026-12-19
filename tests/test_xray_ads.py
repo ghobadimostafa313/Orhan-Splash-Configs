@@ -1106,16 +1106,16 @@ class StorageAndDatabaseTests(unittest.TestCase):
         timer_settings = [
             line.split("=", maxsplit=1)
             for line in timer.splitlines()
-            if line.startswith(("OnBootSec=", "OnUnitActiveSec=", "AccuracySec="))
+            if line.startswith(("OnCalendar=", "OnBootSec=", "OnUnitActiveSec=", "AccuracySec="))
         ]
         self.assertEqual(
             timer_settings,
             [
-                ["OnBootSec", "5min"],
-                ["OnUnitActiveSec", "5min"],
+                ["OnCalendar", "*-*-* *:0/5:00"],
                 ["AccuracySec", "1s"],
             ],
         )
+        self.assertNotIn("\\", timer)
         timer_disable = script.index(
             "systemctl disable --now fragment-ads-feed-update.timer"
         )
@@ -1128,9 +1128,8 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertLess(timer_disable, feed_sync)
         self.assertLess(feed_sync, timer_enable)
         self.assertIn("set -Eeuo pipefail", script)
-        self.assertIn(
-            "systemctl enable --now fragment-ads-feed-update.timer", timer_helper
-        )
+        self.assertIn("systemctl enable --now", timer_helper)
+        self.assertIn('systemctl stop "${TIMER_UNIT}"', timer_helper)
         self.assertIn(
             "systemd fetches the saved source URL and validates the feed",
             timer_helper,
@@ -1143,6 +1142,9 @@ class StorageAndDatabaseTests(unittest.TestCase):
             "An unchanged feed alone does not trigger a config update or restart",
             timer_helper,
         )
+        self.assertIn('systemd-analyze calendar "${CALENDAR_SPEC}"', timer_helper)
+        self.assertIn("systemctl list-timers --all --no-legend --no-pager", timer_helper)
+        self.assertIn("has no scheduled next trigger", timer_helper)
 
     def test_feed_timer_helper_requires_active_systemd_timer_for_success(self):
         bash = which("bash")
@@ -1170,13 +1172,34 @@ systemctl() {
             return 0
             ;;
         is-active) [[ -f "$MOCK_ACTIVE_MARKER" ]] ;;
+        stop)
+            [[ "${MOCK_STOP_FAIL:-0}" == 0 ]] || return 1
+            rm -f -- "$MOCK_ACTIVE_MARKER"
+            ;;
+        list-timers)
+            [[ "${MOCK_LIST_FAIL:-0}" == 0 ]] || return 1
+            printf '%s\n' "${MOCK_TIMER_LISTING}"
+            ;;
         *) return 99 ;;
     esac
+}
+systemd-analyze() {
+    printf '%s\n' "$*" >>"$MOCK_ANALYZE_CALLS"
+    [[ "${MOCK_CALENDAR_FAIL:-0}" == 0 ]]
 }
 install() { return 0; }
 """
 
-        def run_helper(*, enable_fail="0", active="1"):
+        def run_helper(
+            *,
+            enable_fail="0",
+            active="1",
+            next_trigger="Sat 2026-12-19 07:30:00 +0330",
+            calendar_fail="0",
+            list_fail="0",
+            initially_active="0",
+            stop_fail="0",
+        ):
             with tempfile.TemporaryDirectory() as temp_dir:
                 work = Path(temp_dir)
                 script_dir = work / "bin"
@@ -1199,8 +1222,20 @@ install() { return 0; }
                         "MOCK_ACTIVE_MARKER": str(active_marker),
                         "MOCK_ENABLE_FAIL": enable_fail,
                         "MOCK_ACTIVE": active,
+                        "MOCK_TIMER_LISTING": (
+                            f"{next_trigger} 2min "
+                            "Sat 2026-12-19 07:25:00 +0330 3min "
+                            "fragment-ads-feed-update.timer "
+                            "fragment-ads-feed-update.service"
+                        ),
+                        "MOCK_CALENDAR_FAIL": calendar_fail,
+                        "MOCK_LIST_FAIL": list_fail,
+                        "MOCK_STOP_FAIL": stop_fail,
+                        "MOCK_ANALYZE_CALLS": str(work / "systemd-analyze.log"),
                     }
                 )
+                if initially_active == "1":
+                    active_marker.write_text("active", encoding="utf-8")
                 result = subprocess.run(
                     [bash, str(runner)],
                     check=False,
@@ -1209,34 +1244,100 @@ install() { return 0; }
                     timeout=10,
                     env=env,
                 )
-                calls = call_log.read_text(encoding="utf-8").splitlines()
-                return result, calls
+                calls = (
+                    call_log.read_text(encoding="utf-8").splitlines()
+                    if call_log.exists()
+                    else []
+                )
+                analyze_log = work / "systemd-analyze.log"
+                analyze_calls = (
+                    analyze_log.read_text(encoding="utf-8").splitlines()
+                    if analyze_log.exists()
+                    else []
+                )
+                return result, calls, analyze_calls
 
-        success, success_calls = run_helper()
+        success, success_calls, success_analyze_calls = run_helper()
         self.assertEqual(success.returncode, 0, success.stderr)
         self.assertEqual(
             success_calls,
             [
+                "is-active --quiet fragment-ads-feed-update.timer",
                 "daemon-reload",
                 "enable --now fragment-ads-feed-update.timer",
                 "is-active --quiet fragment-ads-feed-update.timer",
+                "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer",
             ],
         )
-        self.assertIn("Feed timer is active (systemd cron-equivalent; every five minutes).", success.stdout)
+        self.assertIn(
+            "Feed timer is active (every five minutes); next trigger: "
+            "Sat 2026-12-19 07:30:00 +0330",
+            success.stdout,
+        )
+        self.assertEqual(success_analyze_calls, ["calendar *-*-* *:0/5:00"])
 
-        activation_failure, activation_calls = run_helper(enable_fail="1")
+        restarted, restarted_calls, _ = run_helper(initially_active="1")
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertEqual(
+            restarted_calls[:3],
+            [
+                "is-active --quiet fragment-ads-feed-update.timer",
+                "stop fragment-ads-feed-update.timer",
+                "daemon-reload",
+            ],
+        )
+        self.assertIn("next trigger:", restarted.stdout)
+
+        stop_failure, stop_failure_calls, _ = run_helper(
+            initially_active="1", stop_fail="1"
+        )
+        self.assertNotEqual(stop_failure.returncode, 0)
+        self.assertIn("could not stop the old feed timer", stop_failure.stderr)
+        self.assertNotIn("enable --now", stop_failure_calls)
+
+        activation_failure, activation_calls, _ = run_helper(enable_fail="1")
         self.assertNotEqual(activation_failure.returncode, 0)
         self.assertIn("ERROR: could not enable and start the feed timer.", activation_failure.stderr)
         self.assertNotIn("Feed timer is active", activation_failure.stdout)
-        self.assertNotIn("is-active --quiet", activation_calls)
+        self.assertEqual(
+            activation_calls,
+            ["is-active --quiet fragment-ads-feed-update.timer",
+             "daemon-reload",
+             "enable --now fragment-ads-feed-update.timer"],
+        )
 
-        verification_failure, verification_calls = run_helper(active="0")
+        verification_failure, verification_calls, _ = run_helper(active="0")
         self.assertNotEqual(verification_failure.returncode, 0)
         self.assertIn("ERROR: feed timer is not active after enable --now.", verification_failure.stderr)
         self.assertNotIn("Feed timer is active", verification_failure.stdout)
         self.assertEqual(
             verification_calls[-1],
             "is-active --quiet fragment-ads-feed-update.timer",
+        )
+
+        elapsed, elapsed_calls, _ = run_helper(next_trigger="-")
+        self.assertNotEqual(elapsed.returncode, 0)
+        self.assertIn("has no scheduled next trigger", elapsed.stderr)
+        self.assertIn("\n- 2min", elapsed.stderr)
+        self.assertNotIn("Feed timer is active (every five minutes)", elapsed.stdout)
+        self.assertEqual(
+            elapsed_calls[-1],
+            "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer",
+        )
+
+        invalid_calendar, invalid_calls, invalid_analyze_calls = run_helper(calendar_fail="1")
+        self.assertNotEqual(invalid_calendar.returncode, 0)
+        self.assertIn("systemd rejected", invalid_calendar.stderr)
+        self.assertEqual(invalid_calls, [])
+        self.assertEqual(invalid_analyze_calls, ["calendar *-*-* *:0/5:00"])
+
+        unreadable_list, unreadable_calls, _ = run_helper(list_fail="1")
+        self.assertNotEqual(unreadable_list.returncode, 0)
+        self.assertIn("could not read the feed timer next trigger", unreadable_list.stderr)
+        self.assertNotIn("Feed timer is active (every five minutes)", unreadable_list.stdout)
+        self.assertEqual(
+            unreadable_calls[-1],
+            "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer",
         )
 
     def test_installer_resumes_missing_default_template_without_reinstalling(self):
