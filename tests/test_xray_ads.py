@@ -307,12 +307,63 @@ class FeedPromptTests(unittest.TestCase):
             path, "https://feed.example/feed.json"
         )
 
-    def test_feed_prompt_requires_a_controlling_terminal(self):
-        with mock.patch("builtins.open", side_effect=OSError):
+    def test_feed_prompt_rejects_non_tty_input(self):
+        class NonTerminalInput:
+            def isatty(self):
+                return False
+
+        with (
+            mock.patch("builtins.open", side_effect=OSError),
+            mock.patch.object(installer.sys, "stdin", NonTerminalInput()),
+        ):
             with self.assertRaisesRegex(
-                installer.ConfigError, "download bootstrap.sh and run it"
+                installer.ConfigError, "interactive SSH session with a PTY"
             ):
                 installer.prompt_feed(Path("/etc/x-ui/ads-feed.url"))
+
+    def test_feed_prompt_hides_input_from_interactive_stdin_when_dev_tty_is_absent(self):
+        test_case = self
+
+        class TerminalInput:
+            def isatty(self):
+                return True
+
+            def fileno(self):
+                return 7
+
+            def readline(self, limit):
+                test_case.assertEqual(limit, 4098)
+                test_case.assertEqual(
+                    settings_applied[-1][1][3] & termios.ECHO, 0
+                )
+                test_case.assertIn("press Enter", prompt_output.getvalue())
+                return "  https://feed.example/feed.json  \n"
+
+        termios = mock.Mock()
+        termios.ECHO = 0x08
+        termios.TCSANOW = 0
+        termios.TCSADRAIN = 1
+        original_settings = [0, 0, 0, termios.ECHO, 0, 0, []]
+        termios.tcgetattr.return_value = original_settings[:]
+        settings_applied = []
+        termios.tcsetattr.side_effect = (
+            lambda fd, when, settings: settings_applied.append((when, settings[:]))
+        )
+        prompt_output = io.StringIO()
+        path = Path("/etc/x-ui/ads-feed.url")
+
+        with (
+            mock.patch("builtins.open", side_effect=OSError),
+            mock.patch.dict("sys.modules", {"termios": termios}),
+            mock.patch.object(installer.sys, "stdin", TerminalInput()),
+            mock.patch.object(installer.sys, "stderr", prompt_output),
+            mock.patch.object(installer, "save_feed_url") as save_feed_url,
+        ):
+            installer.prompt_feed(path)
+
+        self.assertEqual(settings_applied[0][1][3] & termios.ECHO, 0)
+        self.assertEqual(settings_applied[1][1], original_settings)
+        save_feed_url.assert_called_once_with(path, "https://feed.example/feed.json")
 
     def test_feed_prompt_rejects_empty_and_invalid_urls_without_saving(self):
         with tempfile.TemporaryDirectory() as temp_dir:

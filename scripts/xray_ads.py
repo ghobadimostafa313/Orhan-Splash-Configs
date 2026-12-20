@@ -179,9 +179,64 @@ def save_feed_url(path: Path, value: str) -> None:
     _private_write(path, (validate_feed_url(value) + "\n").encode("utf-8"))
 
 
+def _read_hidden_from_stdin() -> str:
+    try:
+        import termios
+
+        fd = sys.stdin.fileno()
+        original_settings = termios.tcgetattr(fd)
+    except (AttributeError, ImportError, OSError, ValueError):
+        _fail("The interactive terminal is unavailable or cannot hide typed input.")
+
+    hidden_settings = original_settings[:]
+    hidden_settings[3] &= ~termios.ECHO
+    try:
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, hidden_settings)
+        except OSError:
+            _fail("Could not disable terminal echo; the feed URL was not read.")
+        try:
+            print(
+                "Enter the HTTPS JSON feed URL below and press Enter. "
+                "Your input will remain hidden.",
+                file=sys.stderr,
+                flush=True,
+            )
+            print(
+                "Xray JSON feed URL (hidden): ",
+                end="",
+                file=sys.stderr,
+                flush=True,
+            )
+            value = sys.stdin.readline(4098)
+        except OSError:
+            _fail("Could not read the feed URL from the interactive terminal.")
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, original_settings)
+        except OSError:
+            _fail("Could not restore terminal settings; close this session safely.")
+        print(file=sys.stderr, flush=True)
+
+    return value.strip()
+
+
 def prompt_feed(path: Path) -> None:
     try:
-        with open("/dev/tty", "r+", encoding="utf-8") as terminal:
+        terminal = open("/dev/tty", "r+", encoding="utf-8")
+    except OSError:
+        try:
+            stdin_is_terminal = sys.stdin.isatty()
+        except (OSError, ValueError):
+            stdin_is_terminal = False
+        if not stdin_is_terminal:
+            _fail(
+                "No usable terminal is available; run the documented command "
+                "from an interactive SSH session with a PTY."
+            )
+        value = _read_hidden_from_stdin()
+    else:
+        with terminal:
             print(
                 "Enter the HTTPS JSON feed URL below and press Enter. "
                 "Your input will remain hidden.",
@@ -191,11 +246,6 @@ def prompt_feed(path: Path) -> None:
             value = getpass.getpass(
                 "Xray JSON feed URL (hidden): ", stream=terminal
             ).strip()
-    except OSError:
-        _fail(
-            "No controlling terminal is available; download bootstrap.sh and run it "
-            "with sudo bash from an interactive terminal."
-        )
     save_feed_url(path, value)
 
 
