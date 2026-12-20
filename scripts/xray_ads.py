@@ -192,7 +192,10 @@ def prompt_feed(path: Path) -> None:
                 "Xray JSON feed URL (hidden): ", stream=terminal
             ).strip()
     except OSError:
-        _fail("A controlling terminal is required to enter the feed URL.")
+        _fail(
+            "No controlling terminal is available; download bootstrap.sh and run it "
+            "with sudo bash from an interactive terminal."
+        )
     save_feed_url(path, value)
 
 

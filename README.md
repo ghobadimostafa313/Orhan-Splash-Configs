@@ -4,10 +4,17 @@
 
 ## نصب
 
-روی Ubuntu تازه، فقط این فرمان را اجرا کنید. نصب‌گر خودش پیش‌نیازها و فایل‌های موردنیاز را دریافت می‌کند؛ بعد از آماده‌شدن Sanaei، فقط یک‌بار URL HTTPS فید را می‌پرسد و پیام روشنی برای واردکردن آن و فشردن Enter نمایش می‌دهد. خود URL مخفی می‌ماند. نیازی به clone، نصب دستی وابستگی‌ها یا اجرای مرحلهٔ دیگری نیست:
+روی Ubuntu تازه، این فرمان را در یک ترمینال تعاملی اجرا کنید. Bootstrap ابتدا در یک فایل موقت دانلود و سپس از همان فایل اجرا می‌شود تا ورودی ترمینال برای URL feed آزاد بماند. بعد از آماده‌شدن Sanaei، پیام روشنی برای واردکردن URL HTTPS و فشردن Enter می‌بینید؛ خود URL مخفی می‌ماند. فایل موقت پس از پایان اجرا پاک می‌شود:
 
 ```bash
-curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/mehmetdeveloperteam/Fragment_Ads/mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh | sudo bash
+(
+  bootstrap="$(mktemp)" || exit 1
+  trap 'rm -f "$bootstrap"' EXIT
+  curl -fsSL --proto '=https' --tlsv1.2 \
+    'https://raw.githubusercontent.com/mehmetdeveloperteam/Fragment_Ads/mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh' \
+    -o "$bootstrap" &&
+    sudo bash "$bootstrap"
+)
 ```
 
 Bootstrap فقط Ubuntu مجهز به `systemd`، Python 3.10+ و معماری‌های `x86_64` یا `ARM64` را می‌پذیرد؛ archive مخزن را از GitHub می‌گیرد و مسیرها و انواع فایل‌های داخل آن را پیش از استخراج کنترل می‌کند. نصب تازه به Sanaei `v3.4.2` (با Xray-core `v26.6.27`) pin شده است: core از `v26.7.11` به بعد VLESS بدون TLS به مقصد عمومی را رد می‌کند و `v3.5.0` به بعد از آن core جدیدتر استفاده می‌کند. نسخهٔ pin‌شده عمداً برای feedهای public no-TLS است؛ archive رسمی از GitHub دریافت و SHA-256 آن با digest منتشرشده در GitHub Releases API کنترل می‌شود، سپس مسیرهای archive نیز بررسی می‌شوند. مشخصات ورود پنل تازه به‌طور تصادفی ساخته و root-only در `/etc/x-ui/panel-credentials.env` ذخیره می‌شوند. نصب موجود باید ساختار، دیتابیس، template، سرویس و Xray سازگار داشته باشد؛ در غیر این صورت نصب‌گر پیش از تغییر فایل‌ها متوقف می‌شود. نسخهٔ موجود Xray `v26.7.11` یا جدیدتر را downgrade نمی‌کنیم؛ پیام خطا درخواست نصب تازه با نسخهٔ pin‌شده یا تصمیم جداگانه برای downgrade می‌دهد. نصب یا ارتقای Sanaei موجود انجام نمی‌شود.

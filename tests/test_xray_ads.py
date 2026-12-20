@@ -310,7 +310,7 @@ class FeedPromptTests(unittest.TestCase):
     def test_feed_prompt_requires_a_controlling_terminal(self):
         with mock.patch("builtins.open", side_effect=OSError):
             with self.assertRaisesRegex(
-                installer.ConfigError, "controlling terminal is required"
+                installer.ConfigError, "download bootstrap.sh and run it"
             ):
                 installer.prompt_feed(Path("/etc/x-ui/ads-feed.url"))
 
@@ -773,10 +773,13 @@ class StorageAndDatabaseTests(unittest.TestCase):
         readme = (root / "README.md").read_text(encoding="utf-8")
         self.assertIn(
             "https://raw.githubusercontent.com/mehmetdeveloperteam/Fragment_Ads/"
-            "mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh | sudo bash",
+            "mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh' \\",
             readme,
         )
-        self.assertIn("فقط یک‌بار URL HTTPS فید", readme)
+        self.assertIn('sudo bash "$bootstrap"', readme)
+        self.assertIn("trap 'rm -f \"$bootstrap\"' EXIT", readme)
+        self.assertNotIn("bootstrap.sh | sudo bash", readme)
+        self.assertIn("URL HTTPS و فشردن Enter", readme)
         self.assertIn(
             'ARCHIVE_URL="https://codeload.github.com/mehmetdeveloperteam/Fragment_Ads/tar.gz/${SOURCE_REF}"',
             bootstrap,
