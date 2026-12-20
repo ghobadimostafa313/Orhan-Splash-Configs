@@ -129,8 +129,10 @@ def _read_default_template(path: Path) -> tuple[bytes, Any]:
 
 
 def validate_feed_url(value: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > 4096:
-        _fail("The feed URL is empty or too long.")
+    if not isinstance(value, str) or not value:
+        _fail("The feed URL is required.")
+    if len(value) > 4096:
+        _fail("The feed URL is too long.")
     try:
         parsed = urllib.parse.urlsplit(value)
         hostname = parsed.hostname
@@ -178,7 +180,19 @@ def save_feed_url(path: Path, value: str) -> None:
 
 
 def prompt_feed(path: Path) -> None:
-    value = getpass.getpass("Xray JSON feed URL (hidden): ").strip()
+    try:
+        with open("/dev/tty", "r+", encoding="utf-8") as terminal:
+            print(
+                "Enter the HTTPS JSON feed URL below and press Enter. "
+                "Your input will remain hidden.",
+                file=terminal,
+                flush=True,
+            )
+            value = getpass.getpass(
+                "Xray JSON feed URL (hidden): ", stream=terminal
+            ).strip()
+    except OSError:
+        _fail("A controlling terminal is required to enter the feed URL.")
     save_feed_url(path, value)
 
 

@@ -263,6 +263,77 @@ class FeedValidationTests(unittest.TestCase):
         self.assertNotIn("sockopt", json.dumps(built))
 
 
+class FeedPromptTests(unittest.TestCase):
+    def test_feed_prompt_flushes_instructions_before_hidden_tty_input(self):
+        class FakeTerminal:
+            def __init__(self):
+                self.output = ""
+                self.flushed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def write(self, text):
+                self.output += text
+
+            def flush(self):
+                self.flushed = True
+
+        terminal = FakeTerminal()
+        path = Path("/etc/x-ui/ads-feed.url")
+
+        def read_hidden_url(prompt, stream):
+            self.assertIs(stream, terminal)
+            self.assertTrue(terminal.flushed)
+            self.assertIn("press Enter", terminal.output)
+            self.assertIn("remain hidden", terminal.output)
+            self.assertIn("(hidden)", prompt)
+            return "  https://feed.example/feed.json  "
+
+        with (
+            mock.patch("builtins.open", return_value=terminal) as open_tty,
+            mock.patch.object(
+                installer.getpass, "getpass", side_effect=read_hidden_url
+            ),
+            mock.patch.object(installer, "save_feed_url") as save_feed_url,
+        ):
+            installer.prompt_feed(path)
+
+        open_tty.assert_called_once_with("/dev/tty", "r+", encoding="utf-8")
+        save_feed_url.assert_called_once_with(
+            path, "https://feed.example/feed.json"
+        )
+
+    def test_feed_prompt_requires_a_controlling_terminal(self):
+        with mock.patch("builtins.open", side_effect=OSError):
+            with self.assertRaisesRegex(
+                installer.ConfigError, "controlling terminal is required"
+            ):
+                installer.prompt_feed(Path("/etc/x-ui/ads-feed.url"))
+
+    def test_feed_prompt_rejects_empty_and_invalid_urls_without_saving(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "feed.url"
+            for value, error in (
+                ("", "feed URL is required"),
+                ("http://feed.example/feed.json", "Use an HTTPS feed URL"),
+            ):
+                with self.subTest(value=value):
+                    terminal = io.StringIO()
+                    with (
+                        mock.patch("builtins.open", return_value=terminal),
+                        mock.patch.object(
+                            installer.getpass, "getpass", return_value=value
+                        ),
+                        self.assertRaisesRegex(installer.ConfigError, error),
+                    ):
+                        installer.prompt_feed(path)
+                    self.assertFalse(path.exists())
+
+
 class FeedRefreshTests(unittest.TestCase):
     def test_feed_requests_bypass_caches_and_each_refresh_reads_current_content(self):
         class FakeResponse:

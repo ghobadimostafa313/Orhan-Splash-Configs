@@ -4,7 +4,7 @@
 
 ## نصب
 
-روی Ubuntu تازه، فقط این فرمان را اجرا کنید. نصب‌گر خودش پیش‌نیازها و فایل‌های موردنیاز را دریافت می‌کند؛ بعد از آماده‌شدن Sanaei، فقط یک‌بار URL HTTPS فید را به‌صورت مخفی می‌پرسد. نیازی به clone، نصب دستی وابستگی‌ها یا اجرای مرحلهٔ دیگری نیست:
+روی Ubuntu تازه، فقط این فرمان را اجرا کنید. نصب‌گر خودش پیش‌نیازها و فایل‌های موردنیاز را دریافت می‌کند؛ بعد از آماده‌شدن Sanaei، فقط یک‌بار URL HTTPS فید را می‌پرسد و پیام روشنی برای واردکردن آن و فشردن Enter نمایش می‌دهد. خود URL مخفی می‌ماند. نیازی به clone، نصب دستی وابستگی‌ها یا اجرای مرحلهٔ دیگری نیست:
 
 ```bash
 curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/mehmetdeveloperteam/Fragment_Ads/mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh | sudo bash
