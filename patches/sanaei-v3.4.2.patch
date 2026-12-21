@@ -1,0 +1,2864 @@
+diff --git a/frontend/public/openapi.json b/frontend/public/openapi.json
+index dbc7893..edfc7f7 100644
+--- a/frontend/public/openapi.json
++++ b/frontend/public/openapi.json
+@@ -2359,6 +2359,10 @@
+       "name": "Inbounds",
+       "description": "Manage inbound configurations and their clients. All endpoints live under /panel/api/inbounds and require a logged-in session or Bearer token. Link-generating endpoints honour forwarded headers only when the request comes from a configured trusted proxy."
+     },
++    {
++      "name": "Feeds",
++      "description": "Manage the protected feed catalog, synchronization schedule, redacted status, and backups. These routes inherit the panel API authentication and CSRF middleware."
++    },
+     {
+       "name": "Server",
+       "description": "System status, log retrieval, certificate generators, Xray binary management, and backup/restore. All under /panel/api/server."
+@@ -3468,6 +3472,368 @@
+         }
+       }
+     },
++    "/panel/api/feeds/list": {
++      "get": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "List configured feeds by stable ID. Feed URLs are never returned.",
++        "operationId": "get_panel_api_feeds_list",
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                },
++                "example": {
++                  "success": true,
++                  "obj": {
++                    "feeds": [
++                      {
++                        "id": "0123456789abcdef",
++                        "status": "configured"
++                      }
++                    ]
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/status": {
++      "get": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Return service, Xray, timer, last-sync, next-run, and redacted event status.",
++        "operationId": "get_panel_api_feeds_status",
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/backups": {
++      "get": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "List protected feed backups by ID and creation time without returning feed contents.",
++        "operationId": "get_panel_api_feeds_backups",
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/add": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Validate and add one HTTPS feed. The URL is accepted only in the JSON body and is never returned.",
++        "operationId": "post_panel_api_feeds_add",
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object"
++              },
++              "example": {
++                "url": "https://example.invalid/feed.json"
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                },
++                "example": {
++                  "success": true,
++                  "obj": {
++                    "feed": {
++                      "id": "0123456789abcdef",
++                      "status": "configured"
++                    }
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/replace/{id}": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Replace one feed URL after validation. The stored URL is not returned.",
++        "operationId": "post_panel_api_feeds_replace_id",
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "description": "Stable feed ID.",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object"
++              },
++              "example": {
++                "url": "https://example.invalid/replacement.json"
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/remove/{id}": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Remove one feed by stable ID without changing the other feeds.",
++        "operationId": "post_panel_api_feeds_remove_id",
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "description": "Stable feed ID.",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/sync": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Fetch and validate configured feeds, test the candidate Xray config, then apply it transactionally.",
++        "operationId": "post_panel_api_feeds_sync",
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/schedule": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Set the systemd timer cadence in whole minutes from 1 through 1440.",
++        "operationId": "post_panel_api_feeds_schedule",
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": {
++                "type": "object"
++              },
++              "example": {
++                "minutes": 10
++              }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/panel/api/feeds/restore/{id}": {
++      "post": {
++        "tags": [
++          "Feeds"
++        ],
++        "summary": "Restore the selected feed catalog backup and safely reapply the managed Xray configuration.",
++        "operationId": "post_panel_api_feeds_restore_id",
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "description": "Feed backup ID.",
++            "schema": {
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "object",
++                  "properties": {
++                    "success": {
++                      "type": "boolean"
++                    },
++                    "msg": {
++                      "type": "string"
++                    },
++                    "obj": {}
++                  }
++                }
++              }
++            }
++          }
++        }
++      }
++    },
+     "/panel/api/server/status": {
+       "get": {
+         "tags": [
+diff --git a/frontend/src/entries/login.tsx b/frontend/src/entries/login.tsx
+index 24b28cd..3f66eae 100644
+--- a/frontend/src/entries/login.tsx
++++ b/frontend/src/entries/login.tsx
+@@ -1,6 +1,7 @@
+ import { createRoot } from 'react-dom/client';
+ import { message } from 'antd';
+ import 'antd/dist/reset.css';
++import '@/styles/typography.css';
+ 
+ import { setupAxios } from '@/api/axios-init';
+ import { applyDocumentTitle } from '@/utils';
+diff --git a/frontend/src/hooks/useTheme.tsx b/frontend/src/hooks/useTheme.tsx
+index 665e46f..6f2e394 100644
+--- a/frontend/src/hooks/useTheme.tsx
++++ b/frontend/src/hooks/useTheme.tsx
+@@ -5,6 +5,7 @@ import type { ThemeConfig } from 'antd';
+ 
+ const STORAGE_DARK = 'dark-mode';
+ const STORAGE_ULTRA = 'isUltraDarkThemeEnabled';
++const PANEL_FONT_FAMILY = "'Gabarito', 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+ 
+ function readBool(key: string, fallback: boolean): boolean {
+   const raw = localStorage.getItem(key);
+@@ -83,6 +84,7 @@ export function buildAntdThemeConfig(isDark: boolean, isUltra: boolean): ThemeCo
+   if (!isDark) {
+     return {
+       algorithm: antdTheme.defaultAlgorithm,
++      token: { fontFamily: PANEL_FONT_FAMILY, fontWeightStrong: 600 },
+       components: {
+         Statistic: STATISTIC_TOKENS,
+       },
+@@ -90,7 +92,11 @@ export function buildAntdThemeConfig(isDark: boolean, isUltra: boolean): ThemeCo
+   }
+   return {
+     algorithm: antdTheme.darkAlgorithm,
+-    token: isUltra ? ULTRA_DARK_TOKENS : DARK_TOKENS,
++    token: {
++      fontFamily: PANEL_FONT_FAMILY,
++      fontWeightStrong: 600,
++      ...(isUltra ? ULTRA_DARK_TOKENS : DARK_TOKENS),
++    },
+     components: {
+       Layout: isUltra ? ULTRA_DARK_LAYOUT_TOKENS : DARK_LAYOUT_TOKENS,
+       Menu: isUltra ? ULTRA_DARK_MENU_TOKENS : DARK_MENU_TOKENS,
+diff --git a/frontend/src/layouts/AppSidebar.tsx b/frontend/src/layouts/AppSidebar.tsx
+index 3f59933..f5c77e5 100644
+--- a/frontend/src/layouts/AppSidebar.tsx
++++ b/frontend/src/layouts/AppSidebar.tsx
+@@ -45,7 +45,7 @@ const DOCS_URL = 'https://docs.sanaei.dev/';
+ const REPO_URL = 'https://github.com/MHSanaei/3x-ui';
+ const LOGOUT_KEY = '__logout__';
+ 
+-type IconName = 'dashboard' | 'inbound' | 'team' | 'groups' | 'setting' | 'tool' | 'cluster' | 'hosts' | 'logout' | 'apidocs' | 'outbound' | 'routing';
++type IconName = 'dashboard' | 'inbound' | 'team' | 'groups' | 'setting' | 'tool' | 'cluster' | 'hosts' | 'logout' | 'apidocs' | 'outbound' | 'routing' | 'feeds';
+ 
+ const iconByName: Record<IconName, ComponentType> = {
+   dashboard: DashboardOutlined,
+@@ -60,6 +60,7 @@ const iconByName: Record<IconName, ComponentType> = {
+   apidocs: ApiOutlined,
+   outbound: ExportOutlined,
+   routing: SwapOutlined,
++  feeds: DatabaseOutlined,
+ };
+ 
+ function readCollapsed(): boolean {
+@@ -162,6 +163,7 @@ export default function AppSidebar() {
+     { key: '/nodes', icon: 'cluster', title: t('menu.nodes') },
+     { key: '/hosts', icon: 'hosts', title: t('menu.hosts') },
+     { key: '/outbound', icon: 'outbound', title: t('menu.outbounds') },
++    { key: '/feeds', icon: 'feeds', title: t('menu.feeds') },
+     { key: '/routing', icon: 'routing', title: t('menu.routing') },
+     { key: '/settings', icon: 'setting', title: t('menu.settings') },
+     { key: '/xray', icon: 'tool', title: t('menu.xray') },
+diff --git a/frontend/src/main.tsx b/frontend/src/main.tsx
+index 91131ee..17a4d01 100644
+--- a/frontend/src/main.tsx
++++ b/frontend/src/main.tsx
+@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
+ import { RouterProvider } from 'react-router-dom';
+ import { message } from 'antd';
+ import 'antd/dist/reset.css';
++import '@/styles/typography.css';
+ import '@/styles/utils.css';
+ import '@/styles/page-shell.css';
+ import '@/styles/page-cards.css';
+diff --git a/frontend/src/pages/api-docs/endpoints.ts b/frontend/src/pages/api-docs/endpoints.ts
+index af2081a..b77e379 100644
+--- a/frontend/src/pages/api-docs/endpoints.ts
++++ b/frontend/src/pages/api-docs/endpoints.ts
+@@ -248,6 +248,73 @@ export const sections: readonly Section[] = [
+     ],
+   },
+ 
++  {
++    id: 'feeds',
++    title: 'Feeds',
++    description:
++      'Manage the protected feed catalog, synchronization schedule, redacted status, and backups. These routes inherit the panel API authentication and CSRF middleware.',
++    endpoints: [
++      {
++        method: 'GET',
++        path: '/panel/api/feeds/list',
++        summary: 'List configured feeds by stable ID. Feed URLs are never returned.',
++        response: '{\n  "success": true,\n  "obj": { "feeds": [{ "id": "0123456789abcdef", "status": "configured" }] }\n}',
++      },
++      {
++        method: 'GET',
++        path: '/panel/api/feeds/status',
++        summary: 'Return service, Xray, timer, last-sync, next-run, and redacted event status.',
++      },
++      {
++        method: 'GET',
++        path: '/panel/api/feeds/backups',
++        summary: 'List protected feed backups by ID and creation time without returning feed contents.',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/add',
++        summary: 'Validate and add one HTTPS feed. The URL is accepted only in the JSON body and is never returned.',
++        params: [{ name: 'url', in: 'body (json)', type: 'string', desc: 'HTTPS feed URL with supported outbound entries.' }],
++        body: '{\n  "url": "https://example.invalid/feed.json"\n}',
++        response: '{\n  "success": true,\n  "obj": { "feed": { "id": "0123456789abcdef", "status": "configured" } }\n}',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/replace/:id',
++        summary: 'Replace one feed URL after validation. The stored URL is not returned.',
++        params: [
++          { name: 'id', in: 'path', type: 'string', desc: 'Stable feed ID.' },
++          { name: 'url', in: 'body (json)', type: 'string', desc: 'Replacement HTTPS feed URL.' },
++        ],
++        body: '{\n  "url": "https://example.invalid/replacement.json"\n}',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/remove/:id',
++        summary: 'Remove one feed by stable ID without changing the other feeds.',
++        params: [{ name: 'id', in: 'path', type: 'string', desc: 'Stable feed ID.' }],
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/sync',
++        summary: 'Fetch and validate configured feeds, test the candidate Xray config, then apply it transactionally.',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/schedule',
++        summary: 'Set the systemd timer cadence in whole minutes from 1 through 1440.',
++        params: [{ name: 'minutes', in: 'body (json)', type: 'integer', desc: 'Timer interval in minutes.' }],
++        body: '{\n  "minutes": 10\n}',
++      },
++      {
++        method: 'POST',
++        path: '/panel/api/feeds/restore/:id',
++        summary: 'Restore the selected feed catalog backup and safely reapply the managed Xray configuration.',
++        params: [{ name: 'id', in: 'path', type: 'string', desc: 'Feed backup ID.' }],
++      },
++    ],
++  },
++
+   {
+     id: 'server',
+     title: 'Server',
+diff --git a/frontend/src/pages/feeds/FeedsPage.css b/frontend/src/pages/feeds/FeedsPage.css
+new file mode 100644
+index 0000000..24320e0
+--- /dev/null
++++ b/frontend/src/pages/feeds/FeedsPage.css
+@@ -0,0 +1,123 @@
++.feeds-content {
++  min-width: 0;
++}
++
++.feeds-dashboard {
++  display: grid;
++  gap: 14px;
++}
++
++.feeds-heading {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 16px;
++}
++
++.feeds-heading .ant-typography {
++  margin-bottom: 4px;
++}
++
++.feed-status-card {
++  height: 100%;
++}
++
++.feed-status-card .ant-statistic-content {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  font-size: 19px;
++}
++
++.feed-status-card .ant-statistic-content-suffix {
++  margin-inline-start: auto;
++  font-size: 12px;
++}
++
++.feed-secret-note {
++  margin-bottom: 12px;
++}
++
++.feed-id,
++.feed-backup-id {
++  font-family: var(--font-mono, ui-monospace, monospace);
++  overflow-wrap: anywhere;
++}
++
++.feed-controls-card .ant-card-body {
++  display: grid;
++  gap: 14px;
++}
++
++.feed-meta-row {
++  display: flex;
++  justify-content: space-between;
++  gap: 10px;
++}
++
++.feed-meta-row strong {
++  text-align: end;
++}
++
++.feed-schedule-form {
++  display: grid;
++  gap: 6px;
++  padding-top: 12px;
++  border-top: 1px solid var(--ant-color-border-secondary);
++}
++
++.feed-schedule-form .ant-typography {
++  margin: 0;
++}
++
++.feed-schedule-form .ant-input-number {
++  flex: 1;
++}
++
++.feed-range-hint {
++  font-size: 12px;
++}
++
++.feed-event-list,
++.feed-backup-list {
++  display: grid;
++  gap: 10px;
++}
++
++.feed-event,
++.feed-backup {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding-bottom: 9px;
++  border-bottom: 1px solid var(--ant-color-border-secondary);
++}
++
++.feed-event:last-child,
++.feed-backup:last-child {
++  border-bottom: 0;
++  padding-bottom: 0;
++}
++
++.feed-backup > div {
++  display: grid;
++  min-width: 0;
++  gap: 3px;
++}
++
++.feed-xray-version {
++  justify-self: end;
++}
++
++@media (max-width: 640px) {
++  .feeds-heading {
++    align-items: center;
++  }
++
++  .feed-event,
++  .feed-backup {
++    align-items: flex-start;
++    flex-direction: column;
++  }
++}
+diff --git a/frontend/src/pages/feeds/FeedsPage.tsx b/frontend/src/pages/feeds/FeedsPage.tsx
+new file mode 100644
+index 0000000..b990e37
+--- /dev/null
++++ b/frontend/src/pages/feeds/FeedsPage.tsx
+@@ -0,0 +1,511 @@
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import axios from 'axios';
++import { useTranslation } from 'react-i18next';
++import {
++  Alert,
++  Button,
++  Card,
++  Col,
++  ConfigProvider,
++  Input,
++  InputNumber,
++  Layout,
++  Modal,
++  Result,
++  Row,
++  Space,
++  Spin,
++  Statistic,
++  Table,
++  Tag,
++  Typography,
++  message,
++} from 'antd';
++import type { ColumnsType } from 'antd/es/table';
++import {
++  CheckCircleOutlined,
++  ClockCircleOutlined,
++  CloudServerOutlined,
++  DatabaseOutlined,
++  DeleteOutlined,
++  EditOutlined,
++  HistoryOutlined,
++  PlusOutlined,
++  ReloadOutlined,
++  RollbackOutlined,
++  SafetyCertificateOutlined,
++  SyncOutlined,
++} from '@ant-design/icons';
++
++import { useTheme } from '@/hooks/useTheme';
++import { useMediaQuery } from '@/hooks/useMediaQuery';
++import AppSidebar from '@/layouts/AppSidebar';
++import { setMessageInstance } from '@/utils/messageBus';
++import './FeedsPage.css';
++
++interface FeedRecord {
++  id: string;
++  status?: string;
++}
++
++interface FeedStatus {
++  service_active: boolean;
++  timer_active: boolean;
++  timer_enabled: boolean;
++  next_run: string;
++  interval_minutes: number;
++  xray_version: string;
++  xray_healthy: boolean;
++  last_run_at: string;
++  last_result: string;
++  last_success_at: string;
++  events: Array<{ time: string; event: string }>;
++}
++
++interface FeedBackup {
++  id: string;
++  created: string;
++}
++
++interface ApiResponse<T> {
++  success: boolean;
++  obj: T | null;
++}
++
++const API = '/panel/api/feeds';
++
++async function feedRequest<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<ApiResponse<T>> {
++  try {
++    const response = method === 'GET'
++      ? await axios.get(path)
++      : await axios.post(path, body, { headers: { 'Content-Type': 'application/json' } });
++    const payload = response.data as { success?: unknown; obj?: unknown } | null;
++    if (!payload || payload.success !== true) return { success: false, obj: null };
++    return { success: true, obj: (payload.obj ?? null) as T | null };
++  } catch {
++    return { success: false, obj: null };
++  }
++}
++
++export default function FeedsPage() {
++  const { t } = useTranslation();
++  const { isDark, isUltra, antdThemeConfig } = useTheme();
++  const { isMobile } = useMediaQuery();
++  const [modal, modalContextHolder] = Modal.useModal();
++  const [messageApi, messageContextHolder] = message.useMessage();
++  const [feeds, setFeeds] = useState<FeedRecord[]>([]);
++  const [status, setStatus] = useState<FeedStatus | null>(null);
++  const [backups, setBackups] = useState<FeedBackup[]>([]);
++  const [fetched, setFetched] = useState(false);
++  const [loading, setLoading] = useState(false);
++  const [fetchError, setFetchError] = useState('');
++  const [feedModal, setFeedModal] = useState<{ mode: 'add' | 'replace'; feed?: FeedRecord } | null>(null);
++  const [feedUrl, setFeedUrl] = useState('');
++  const [savingFeed, setSavingFeed] = useState(false);
++  const [syncing, setSyncing] = useState(false);
++  const [restoring, setRestoring] = useState(false);
++  const [intervalMinutes, setIntervalMinutes] = useState(5);
++  const [savingSchedule, setSavingSchedule] = useState(false);
++
++  useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
++
++  const refresh = useCallback(async () => {
++    setLoading(true);
++    const [feedResponse, statusResponse, backupResponse] = await Promise.all([
++      feedRequest<{ feeds: FeedRecord[] }>('GET', `${API}/list`),
++      feedRequest<FeedStatus>('GET', `${API}/status`),
++      feedRequest<{ backups: FeedBackup[] }>('GET', `${API}/backups`),
++    ]);
++    const failed = [feedResponse, statusResponse, backupResponse].find((response) => !response.success);
++    if (failed) {
++      setFetchError(t('pages.feeds.loadFailed'));
++      setFetched(true);
++      setLoading(false);
++      return;
++    }
++    if (!feedResponse.obj || !statusResponse.obj || !backupResponse.obj) {
++      setFetchError(t('pages.feeds.loadFailed'));
++      setFetched(true);
++      setLoading(false);
++      return;
++    }
++    setFeeds(feedResponse.obj.feeds);
++    setStatus(statusResponse.obj);
++    setBackups(backupResponse.obj.backups);
++    setIntervalMinutes(statusResponse.obj.interval_minutes);
++    setFetchError('');
++    setFetched(true);
++    setLoading(false);
++  }, [t]);
++
++  useEffect(() => {
++    void refresh();
++    const timer = window.setInterval(() => { void refresh(); }, 30_000);
++    return () => window.clearInterval(timer);
++  }, [refresh]);
++
++  const onFeedSave = useCallback(async () => {
++    if (!feedModal || !feedUrl.trim()) return;
++    const url = feedUrl.trim();
++    setSavingFeed(true);
++    setFeedUrl('');
++    const response = feedModal.mode === 'add'
++      ? await feedRequest('POST', `${API}/add`, { url })
++      : await feedRequest('POST', `${API}/replace/${feedModal.feed?.id}`, { url });
++    setSavingFeed(false);
++    if (!response.success) {
++      messageApi.error(t('pages.feeds.saveFailed'));
++      return;
++    }
++    setFeedModal(null);
++    messageApi.success(t(feedModal.mode === 'add' ? 'pages.feeds.feedAdded' : 'pages.feeds.feedReplaced'));
++    await refresh();
++  }, [feedModal, feedUrl, messageApi, refresh, t]);
++
++  const onRemove = useCallback((feed: FeedRecord) => {
++    modal.confirm({
++      title: t('pages.feeds.removeTitle'),
++      content: t('pages.feeds.removeDescription', { id: feed.id }),
++      okText: t('delete'),
++      okType: 'danger',
++      cancelText: t('cancel'),
++      onOk: async () => {
++        const response = await feedRequest('POST', `${API}/remove/${feed.id}`);
++        if (!response.success) {
++          messageApi.error(t('pages.feeds.removeFailed'));
++          return;
++        }
++        messageApi.success(t('pages.feeds.feedRemoved'));
++        await refresh();
++      },
++    });
++  }, [messageApi, modal, refresh, t]);
++
++  const onSync = useCallback(async () => {
++    setSyncing(true);
++    const response = await feedRequest('POST', `${API}/sync`);
++    setSyncing(false);
++    if (!response.success) {
++      messageApi.error(t('pages.feeds.syncFailed'));
++      await refresh();
++      return;
++    }
++    messageApi.success(t('pages.feeds.syncComplete'));
++    await refresh();
++  }, [messageApi, refresh, t]);
++
++  const onScheduleSave = useCallback(async () => {
++    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 1440) {
++      messageApi.error(t('pages.feeds.intervalInvalid'));
++      return;
++    }
++    setSavingSchedule(true);
++    const response = await feedRequest('POST', `${API}/schedule`, { minutes: intervalMinutes });
++    setSavingSchedule(false);
++    if (!response.success) {
++      messageApi.error(t('pages.feeds.scheduleFailed'));
++      return;
++    }
++    messageApi.success(t('pages.feeds.scheduleSaved'));
++    await refresh();
++  }, [intervalMinutes, messageApi, refresh, t]);
++
++  const onRestore = useCallback((backup: FeedBackup) => {
++    modal.confirm({
++      title: t('pages.feeds.restoreTitle'),
++      content: t('pages.feeds.restoreDescription', { date: backup.created }),
++      okText: t('pages.feeds.restore'),
++      okType: 'danger',
++      cancelText: t('cancel'),
++      onOk: async () => {
++        setRestoring(true);
++        const response = await feedRequest('POST', `${API}/restore/${backup.id}`);
++        setRestoring(false);
++        if (!response.success) {
++          messageApi.error(t('pages.feeds.restoreFailed'));
++          await refresh();
++          return;
++        }
++        messageApi.success(t('pages.feeds.restoreComplete'));
++        await refresh();
++      },
++    });
++  }, [messageApi, modal, refresh, t]);
++
++  const columns = useMemo<ColumnsType<FeedRecord>>(() => [
++    {
++      title: t('pages.feeds.feedId'),
++      dataIndex: 'id',
++      key: 'id',
++      render: (id: string) => <span className="feed-id">{id}</span>,
++    },
++    {
++      title: t('status'),
++      dataIndex: 'status',
++      key: 'status',
++      render: () => <Tag color="green">{t('pages.feeds.configured')}</Tag>,
++    },
++    {
++      title: t('pages.feeds.actions'),
++      key: 'actions',
++      align: 'end',
++      render: (_, feed) => (
++        <Space size="small">
++          <Button
++            size="small"
++            icon={<EditOutlined />}
++            aria-label={t('pages.feeds.replace')}
++            onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'replace', feed }); }}
++          >
++            {!isMobile && t('pages.feeds.replace')}
++          </Button>
++          <Button
++            size="small"
++            danger
++            icon={<DeleteOutlined />}
++            aria-label={t('delete')}
++            onClick={() => onRemove(feed)}
++          />
++        </Space>
++      ),
++    },
++  ], [isMobile, onRemove, t]);
++
++  const pageClass = useMemo(() => [
++    'feeds-page',
++    isDark ? 'is-dark' : '',
++    isUltra ? 'is-ultra' : '',
++  ].filter(Boolean).join(' '), [isDark, isUltra]);
++
++  const statusTag = (healthy: boolean, activeText: string, inactiveText: string) => (
++    <Tag color={healthy ? 'green' : 'red'} icon={healthy ? <CheckCircleOutlined /> : undefined}>
++      {healthy ? activeText : inactiveText}
++    </Tag>
++  );
++
++  return (
++    <ConfigProvider theme={antdThemeConfig}>
++      {messageContextHolder}
++      {modalContextHolder}
++      <Layout className={pageClass}>
++        <AppSidebar />
++        <Layout className="content-shell">
++          <Layout.Content id="content-layout" className="content-area feeds-content">
++            <Spin spinning={!fetched} delay={200} size="large">
++              {!fetched ? <div className="loading-spacer" /> : fetchError ? (
++                <Result
++                  status="error"
++                  title={t('pages.feeds.loadFailed')}
++                  subTitle={fetchError}
++                  extra={<Button type="primary" icon={<ReloadOutlined />} onClick={() => void refresh()}>{t('refresh')}</Button>}
++                />
++              ) : (
++                <div className="feeds-dashboard">
++                  <div className="feeds-heading">
++                    <div>
++                      <Typography.Title level={2}>{t('pages.feeds.title')}</Typography.Title>
++                      <Typography.Paragraph type="secondary">{t('pages.feeds.subtitle')}</Typography.Paragraph>
++                    </div>
++                    <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>
++                      {t('refresh')}
++                    </Button>
++                  </div>
++
++                  <Row gutter={[12, 12]} className="feed-status-cards">
++                    <Col xs={24} sm={12} xl={6}>
++                      <Card size="small" className="feed-status-card">
++                        <Statistic
++                          title={t('pages.feeds.panelService')}
++                          value={status?.service_active ? t('pages.feeds.running') : t('pages.feeds.inactive')}
++                          prefix={<CloudServerOutlined />}
++                        />
++                      </Card>
++                    </Col>
++                    <Col xs={24} sm={12} xl={6}>
++                      <Card size="small" className="feed-status-card">
++                        <Statistic
++                          title={t('pages.feeds.xrayCore')}
++                          value={status?.xray_version || t('pages.feeds.unavailable')}
++                          prefix={<SafetyCertificateOutlined />}
++                          suffix={status ? statusTag(status.xray_healthy, t('pages.feeds.healthy'), t('pages.feeds.unhealthy')) : null}
++                        />
++                      </Card>
++                    </Col>
++                    <Col xs={24} sm={12} xl={6}>
++                      <Card size="small" className="feed-status-card">
++                        <Statistic
++                          title={t('pages.feeds.scheduledSync')}
++                          value={status?.timer_active ? t('pages.feeds.active') : t('pages.feeds.inactive')}
++                          prefix={<ClockCircleOutlined />}
++                          suffix={status ? statusTag(status.timer_enabled, t('pages.feeds.enabled'), t('pages.feeds.disabled')) : null}
++                        />
++                      </Card>
++                    </Col>
++                    <Col xs={24} sm={12} xl={6}>
++                      <Card size="small" className="feed-status-card">
++                        <Statistic
++                          title={t('pages.feeds.lastSync')}
++                          value={status?.last_result === 'success'
++                            ? t('pages.feeds.success')
++                            : status?.last_result === 'failed'
++                              ? t('pages.feeds.failed')
++                              : status?.last_result || t('pages.feeds.never')}
++                          prefix={<HistoryOutlined />}
++                          suffix={status?.last_run_at || ''}
++                        />
++                      </Card>
++                    </Col>
++                  </Row>
++
++                  <Row gutter={[12, 12]}>
++                    <Col xs={24} xl={16}>
++                      <Card
++                        title={<Space><DatabaseOutlined /><span>{t('pages.feeds.feedSources')}</span></Space>}
++                        extra={
++                          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'add' }); }}>
++                            {t('pages.feeds.addFeed')}
++                          </Button>
++                        }
++                      >
++                        <Alert
++                          type="info"
++                          showIcon
++                          className="feed-secret-note"
++                          message={t('pages.feeds.secretNote')}
++                        />
++                        <Table
++                          rowKey="id"
++                          size="middle"
++                          pagination={false}
++                          loading={loading}
++                          columns={columns}
++                          dataSource={feeds}
++                          locale={{ emptyText: t('pages.feeds.noFeeds') }}
++                        />
++                      </Card>
++                    </Col>
++                    <Col xs={24} xl={8}>
++                      <Card
++                        title={<Space><SyncOutlined /><span>{t('pages.feeds.syncControls')}</span></Space>}
++                        className="feed-controls-card"
++                      >
++                        <div className="feed-meta-row">
++                          <span>{t('pages.feeds.lastSuccess')}</span>
++                          <strong>{status?.last_success_at || t('pages.feeds.never')}</strong>
++                        </div>
++                        <div className="feed-meta-row">
++                          <span>{t('pages.feeds.nextRun')}</span>
++                          <strong>{status?.next_run || t('pages.feeds.unavailable')}</strong>
++                        </div>
++                        <Button
++                          type="primary"
++                          block
++                          icon={<SyncOutlined />}
++                          loading={syncing}
++                          disabled={feeds.length === 0}
++                          onClick={() => void onSync()}
++                        >
++                          {t('pages.feeds.syncNow')}
++                        </Button>
++                        <div className="feed-schedule-form">
++                          <Typography.Text strong>{t('pages.feeds.scheduleTitle')}</Typography.Text>
++                          <Typography.Paragraph type="secondary">{t('pages.feeds.scheduleDescription')}</Typography.Paragraph>
++                          <Space.Compact block>
++                            <InputNumber
++                              min={1}
++                              max={1440}
++                              precision={0}
++                              value={intervalMinutes}
++                              onChange={(value) => { if (typeof value === 'number') setIntervalMinutes(value); }}
++                              aria-label={t('pages.feeds.intervalMinutes')}
++                            />
++                            <Button type="primary" loading={savingSchedule} onClick={() => void onScheduleSave()}>
++                              {t('save')}
++                            </Button>
++                          </Space.Compact>
++                          <Typography.Text type="secondary" className="feed-range-hint">
++                            {t('pages.feeds.intervalRange')}
++                          </Typography.Text>
++                        </div>
++                      </Card>
++                    </Col>
++                  </Row>
++
++                  <Row gutter={[12, 12]}>
++                    <Col xs={24} xl={12}>
++                      <Card title={<Space><HistoryOutlined /><span>{t('pages.feeds.recentEvents')}</span></Space>}>
++                        {status?.events.length ? (
++                          <div className="feed-event-list">
++                            {status.events.map((event, index) => (
++                              <div className="feed-event" key={`${event.time}-${index}`}>
++                                <span>{t(`pages.feeds.events.${event.event}`, { defaultValue: event.event })}</span>
++                                <Typography.Text type="secondary">{event.time}</Typography.Text>
++                              </div>
++                            ))}
++                          </div>
++                        ) : <Typography.Text type="secondary">{t('pages.feeds.noEvents')}</Typography.Text>}
++                      </Card>
++                    </Col>
++                    <Col xs={24} xl={12}>
++                      <Card title={<Space><RollbackOutlined /><span>{t('pages.feeds.backups')}</span></Space>}>
++                        {backups.length ? (
++                          <div className="feed-backup-list">
++                            {backups.map((backup) => (
++                              <div className="feed-backup" key={backup.id}>
++                                <div>
++                                  <Typography.Text strong>{backup.created}</Typography.Text>
++                                  <Typography.Text type="secondary" className="feed-backup-id">{backup.id}</Typography.Text>
++                                </div>
++                                <Button
++                                  danger
++                                  icon={<RollbackOutlined />}
++                                  loading={restoring}
++                                  onClick={() => onRestore(backup)}
++                                >
++                                  {!isMobile && t('pages.feeds.restore')}
++                                </Button>
++                              </div>
++                            ))}
++                          </div>
++                        ) : <Typography.Text type="secondary">{t('pages.feeds.noBackups')}</Typography.Text>}
++                      </Card>
++                    </Col>
++                  </Row>
++
++                  <Typography.Text type="secondary" className="feed-xray-version">
++                    {t('pages.feeds.xrayVersion')}: {status?.xray_version || t('pages.feeds.unavailable')}
++                  </Typography.Text>
++                </div>
++              )}
++            </Spin>
++          </Layout.Content>
++        </Layout>
++      </Layout>
++
++      <Modal
++        title={feedModal?.mode === 'replace' ? t('pages.feeds.replaceTitle') : t('pages.feeds.addTitle')}
++        open={feedModal !== null}
++        onCancel={() => { if (!savingFeed) { setFeedModal(null); setFeedUrl(''); } }}
++        onOk={() => void onFeedSave()}
++        okText={feedModal?.mode === 'replace' ? t('pages.feeds.replace') : t('pages.feeds.addFeed')}
++        cancelText={t('cancel')}
++        confirmLoading={savingFeed}
++        destroyOnHidden
++      >
++        <Typography.Paragraph type="secondary">
++          {t(feedModal?.mode === 'replace' ? 'pages.feeds.replaceDescription' : 'pages.feeds.addDescription')}
++        </Typography.Paragraph>
++        <Input
++          type="url"
++          value={feedUrl}
++          autoComplete="off"
++          spellCheck={false}
++          placeholder="https://"
++          aria-label={t('pages.feeds.feedUrl')}
++          onChange={(event) => setFeedUrl(event.target.value)}
++          onPressEnter={() => void onFeedSave()}
++        />
++      </Modal>
++    </ConfigProvider>
++  );
++}
+diff --git a/frontend/src/routes.tsx b/frontend/src/routes.tsx
+index 2b670b1..20e9a8b 100644
+--- a/frontend/src/routes.tsx
++++ b/frontend/src/routes.tsx
+@@ -9,6 +9,7 @@ const ClientsPage = lazy(() => import('@/pages/clients/ClientsPage'));
+ const GroupsPage = lazy(() => import('@/pages/groups/GroupsPage'));
+ const NodesPage = lazy(() => import('@/pages/nodes/NodesPage'));
+ const HostsPage = lazy(() => import('@/pages/hosts/HostsPage'));
++const FeedsPage = lazy(() => import('@/pages/feeds/FeedsPage'));
+ const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
+ const XrayPage = lazy(() => import('@/pages/xray/XrayPage'));
+ const ApiDocsPage = lazy(() => import('@/pages/api-docs/ApiDocsPage'));
+@@ -17,7 +18,7 @@ function withSuspense(node: React.ReactNode) {
+   return <Suspense fallback={null}>{node}</Suspense>;
+ }
+ 
+-const routes: RouteObject[] = [
++export const routes: RouteObject[] = [
+   {
+     path: '/',
+     element: <PanelLayout />,
+@@ -28,6 +29,7 @@ const routes: RouteObject[] = [
+       { path: 'groups', element: withSuspense(<GroupsPage />) },
+       { path: 'nodes', element: withSuspense(<NodesPage />) },
+       { path: 'hosts', element: withSuspense(<HostsPage />) },
++      { path: 'feeds', element: withSuspense(<FeedsPage />) },
+       { path: 'settings', element: withSuspense(<SettingsPage />) },
+       { path: 'xray', element: withSuspense(<XrayPage />) },
+       { path: 'outbound', element: withSuspense(<XrayPage />) },
+diff --git a/frontend/src/styles/typography.css b/frontend/src/styles/typography.css
+new file mode 100644
+index 0000000..41e5468
+--- /dev/null
++++ b/frontend/src/styles/typography.css
+@@ -0,0 +1,25 @@
++@font-face {
++  font-family: Gabarito;
++  src: url('../assets/fonts/Gabarito-Variable.ttf') format('truetype');
++  font-style: normal;
++  font-weight: 100 900;
++  font-display: swap;
++}
++
++@font-face {
++  font-family: Vazirmatn;
++  src: url('../assets/fonts/Vazirmatn-Variable.ttf') format('truetype');
++  font-style: normal;
++  font-weight: 100 900;
++  font-display: swap;
++}
++
++:root {
++  --app-font-family: 'Gabarito', 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
++}
++
++html,
++body {
++  font-family: var(--app-font-family);
++  font-weight: 500;
++}
+diff --git a/frontend/src/test/feeds_navigation.test.tsx b/frontend/src/test/feeds_navigation.test.tsx
+new file mode 100644
+index 0000000..527b86f
+--- /dev/null
++++ b/frontend/src/test/feeds_navigation.test.tsx
+@@ -0,0 +1,27 @@
++import { render, screen } from '@testing-library/react';
++import { MemoryRouter } from 'react-router-dom';
++import { describe, expect, it, vi } from 'vitest';
++
++import { routes } from '@/routes';
++import AppSidebar from '@/layouts/AppSidebar';
++import { ThemeProvider } from '@/hooks/useTheme';
++
++vi.mock('@/api/queries/useAllSettings', () => ({
++  useAllSettings: () => ({ allSetting: {} }),
++}));
++
++describe('Feeds navigation', () => {
++  it('registers a dedicated route and exposes its sidebar item', () => {
++    const panelRoute = routes.find((route) => route.path === '/');
++    expect(panelRoute?.children?.some((route) => route.path === 'feeds')).toBe(true);
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <ThemeProvider>
++          <AppSidebar />
++        </ThemeProvider>
++      </MemoryRouter>,
++    );
++    expect(screen.getByText('Feeds')).toBeTruthy();
++  });
++});
+diff --git a/frontend/src/test/feeds_page.test.tsx b/frontend/src/test/feeds_page.test.tsx
+new file mode 100644
+index 0000000..326acc2
+--- /dev/null
++++ b/frontend/src/test/feeds_page.test.tsx
+@@ -0,0 +1,76 @@
++import { fireEvent, render, screen, waitFor } from '@testing-library/react';
++import axios from 'axios';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++
++import { ThemeProvider } from '@/hooks/useTheme';
++import FeedsPage from '@/pages/feeds/FeedsPage';
++
++vi.mock('@/layouts/AppSidebar', () => ({ default: () => null }));
++
++const feedId = '0123456789abcdef';
++const secretURL = 'https://feed.example/config.json?token=never-render-this';
++
++function renderPage() {
++  return render(
++    <ThemeProvider>
++      <FeedsPage />
++    </ThemeProvider>,
++  );
++}
++
++describe('FeedsPage', () => {
++  beforeEach(() => {
++    localStorage.clear();
++    vi.mocked(axios.get).mockImplementation(async (path) => {
++      const url = String(path);
++      let obj: unknown;
++      if (url.endsWith('/list')) {
++        obj = { feeds: [{ id: feedId, status: 'configured' }] };
++      } else if (url.endsWith('/status')) {
++        obj = {
++          service_active: true,
++          timer_active: true,
++          timer_enabled: true,
++          next_run: '2026-12-21 13:50:00',
++          interval_minutes: 5,
++          xray_version: 'Xray 26.6.27',
++          xray_healthy: true,
++          last_run_at: '2026-12-21 13:45:00',
++          last_result: 'success',
++          last_success_at: '2026-12-21 13:45:00',
++          events: [],
++        };
++      } else {
++        obj = { backups: [] };
++      }
++      return { data: { success: true, obj } } as never;
++    });
++    vi.mocked(axios.post).mockResolvedValue({ data: { success: true, obj: {} } } as never);
++  });
++
++  it('shows only stable feed IDs and never renders stored feed URLs', async () => {
++    renderPage();
++    expect(await screen.findByText(feedId)).toBeTruthy();
++    expect(screen.queryByText(secretURL)).toBeNull();
++    expect(screen.queryByText(/feed\.example/)).toBeNull();
++  });
++
++  it('submits the secret URL in the request body and clears it from the form', async () => {
++    renderPage();
++    await screen.findByText(feedId);
++
++    fireEvent.click(screen.getByRole('button', { name: /add feed/i }));
++    const urlInput = screen.getByLabelText('HTTPS feed URL');
++    fireEvent.change(urlInput, { target: { value: secretURL } });
++    fireEvent.click(screen.getAllByRole('button', { name: /add feed/i }).at(-1)!);
++
++    await waitFor(() => {
++      expect(axios.post).toHaveBeenCalledWith(
++        '/panel/api/feeds/add',
++        { url: secretURL },
++        { headers: { 'Content-Type': 'application/json' } },
++      );
++    });
++    await waitFor(() => expect(screen.queryByDisplayValue(secretURL)).toBeNull());
++  }, 15_000);
++});
+diff --git a/internal/web/controller/api.go b/internal/web/controller/api.go
+index a4b4a83..0eb1448 100644
+--- a/internal/web/controller/api.go
++++ b/internal/web/controller/api.go
+@@ -98,6 +98,9 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
+ 	hosts := api.Group("/hosts")
+ 	a.hostController = NewHostController(hosts)
+ 
++	feeds := api.Group("/feeds")
++	newFeedController(feeds)
++
+ 	// Settings + Xray config management live under the API surface too, so the
+ 	// same API token drives them. Paths are /panel/api/setting/* and
+ 	// /panel/api/xray/*.
+diff --git a/internal/web/controller/api_docs_test.go b/internal/web/controller/api_docs_test.go
+index b41e146..ce48acf 100644
+--- a/internal/web/controller/api_docs_test.go
++++ b/internal/web/controller/api_docs_test.go
+@@ -97,6 +97,8 @@ func TestAPIRoutesDocumented(t *testing.T) {
+ 			basePath = "/panel/api/nodes"
+ 		case "host.go":
+ 			basePath = "/panel/api/hosts"
++		case "feed.go":
++			basePath = "/panel/api/feeds"
+ 		case "setting.go":
+ 			basePath = "/panel/api/setting"
+ 		case "xray_setting.go":
+diff --git a/internal/web/controller/feed.go b/internal/web/controller/feed.go
+new file mode 100644
+index 0000000..729e58c
+--- /dev/null
++++ b/internal/web/controller/feed.go
+@@ -0,0 +1,203 @@
++package controller
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"os/exec"
++	"regexp"
++	"strings"
++	"time"
++
++	"github.com/gin-gonic/gin"
++)
++
++const (
++	feedHelperPython = "/usr/bin/python3"
++	feedHelperScript = "/usr/local/lib/fragment-ads/admin_backend.py"
++	maxFeedRequest   = 8 * 1024
++	maxFeedResponse  = 1024 * 1024
++)
++
++var (
++	feedIDPattern   = regexp.MustCompile(`^[0-9a-f]{16}$`)
++	backupIDPattern = regexp.MustCompile(`^feed-[0-9]{8}T[0-9]{6}Z-[0-9]+$`)
++)
++
++type feedController struct {
++	BaseController
++}
++
++func newFeedController(g *gin.RouterGroup) *feedController {
++	a := &feedController{}
++	a.initRouter(g)
++	return a
++}
++
++func (a *feedController) initRouter(g *gin.RouterGroup) {
++	g.GET("/list", a.list)
++	g.GET("/status", a.status)
++	g.GET("/backups", a.backups)
++	g.POST("/add", a.add)
++	g.POST("/replace/:id", a.replace)
++	g.POST("/remove/:id", a.remove)
++	g.POST("/sync", a.sync)
++	g.POST("/schedule", a.schedule)
++	g.POST("/restore/:id", a.restore)
++}
++
++func decodeFeedRequest(c *gin.Context, target any) error {
++	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFeedRequest)
++	decoder := json.NewDecoder(c.Request.Body)
++	decoder.DisallowUnknownFields()
++	if err := decoder.Decode(target); err != nil {
++		return errors.New("The request body is invalid.")
++	}
++	if err := decoder.Decode(&struct{}{}); err != io.EOF {
++		return errors.New("The request body is invalid.")
++	}
++	return nil
++}
++
++func (a *feedController) respond(c *gin.Context, action string, fields map[string]any, timeout time.Duration) {
++	request := make(map[string]any, len(fields)+1)
++	request["action"] = action
++	for key, value := range fields {
++		request[key] = value
++	}
++	input, err := json.Marshal(request)
++	if err != nil {
++		jsonMsg(c, "The feed manager request could not be prepared.", errors.New("invalid request"))
++		return
++	}
++
++	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
++	defer cancel()
++	cmd := exec.CommandContext(ctx, feedHelperPython, feedHelperScript)
++	cmd.Stdin = bytes.NewReader(input)
++	output := &boundedOutput{limit: maxFeedResponse}
++	cmd.Stdout = output
++	cmd.Stderr = io.Discard
++	runErr := cmd.Run()
++	if output.overflow {
++		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager helper could not complete the request"))
++		return
++	}
++
++	var response struct {
++		OK    bool            `json:"ok"`
++		Data  json.RawMessage `json:"data"`
++		Error string          `json:"error"`
++	}
++	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
++		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager returned an invalid response"))
++		return
++	}
++	if !response.OK {
++		message := strings.TrimSpace(response.Error)
++		if message == "" || len(message) > 256 || strings.ContainsAny(message, "\r\n") {
++			message = "The feed manager operation failed."
++		}
++		jsonMsg(c, "The feed manager operation failed.", errors.New(message))
++		return
++	}
++	if runErr != nil {
++		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager helper could not complete the request"))
++		return
++	}
++	var data any
++	if err := json.Unmarshal(response.Data, &data); err != nil {
++		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager returned an invalid response"))
++		return
++	}
++	jsonObj(c, data, nil)
++}
++
++type boundedOutput struct {
++	bytes.Buffer
++	limit    int
++	overflow bool
++}
++
++func (b *boundedOutput) Write(p []byte) (int, error) {
++	if len(p) > b.limit-b.Len() {
++		b.overflow = true
++		return 0, errors.New("helper output exceeded its limit")
++	}
++	return b.Buffer.Write(p)
++}
++
++func (a *feedController) list(c *gin.Context) {
++	a.respond(c, "list_feeds", nil, 30*time.Second)
++}
++
++func (a *feedController) status(c *gin.Context) {
++	a.respond(c, "status", nil, 45*time.Second)
++}
++
++func (a *feedController) backups(c *gin.Context) {
++	a.respond(c, "list_backups", nil, 30*time.Second)
++}
++
++func (a *feedController) add(c *gin.Context) {
++	var request struct {
++		URL string `json:"url"`
++	}
++	if err := decodeFeedRequest(c, &request); err != nil {
++		jsonMsg(c, "The feed URL is invalid.", err)
++		return
++	}
++	a.respond(c, "add_feed", map[string]any{"url": request.URL}, 60*time.Second)
++}
++
++func (a *feedController) replace(c *gin.Context) {
++	id := c.Param("id")
++	if !feedIDPattern.MatchString(id) {
++		jsonMsg(c, "The selected feed is invalid.", errors.New("invalid feed ID"))
++		return
++	}
++	var request struct {
++		URL string `json:"url"`
++	}
++	if err := decodeFeedRequest(c, &request); err != nil {
++		jsonMsg(c, "The feed URL is invalid.", err)
++		return
++	}
++	a.respond(c, "replace_feed", map[string]any{"feed_id": id, "url": request.URL}, 60*time.Second)
++}
++
++func (a *feedController) remove(c *gin.Context) {
++	id := c.Param("id")
++	if !feedIDPattern.MatchString(id) {
++		jsonMsg(c, "The selected feed is invalid.", errors.New("invalid feed ID"))
++		return
++	}
++	a.respond(c, "remove_feed", map[string]any{"feed_id": id}, 60*time.Second)
++}
++
++func (a *feedController) sync(c *gin.Context) {
++	a.respond(c, "apply", nil, 5*time.Minute)
++}
++
++func (a *feedController) schedule(c *gin.Context) {
++	var request struct {
++		Minutes int `json:"minutes"`
++	}
++	if err := decodeFeedRequest(c, &request); err != nil {
++		jsonMsg(c, "The update interval is invalid.", err)
++		return
++	}
++	a.respond(c, "set_schedule", map[string]any{"minutes": request.Minutes}, 60*time.Second)
++}
++
++func (a *feedController) restore(c *gin.Context) {
++	id := c.Param("id")
++	if !backupIDPattern.MatchString(id) {
++		jsonMsg(c, "The selected backup is invalid.", errors.New("invalid backup ID"))
++		return
++	}
++	a.respond(c, "restore_backup", map[string]any{"backup_id": id}, 5*time.Minute)
++}
+diff --git a/internal/web/controller/feed_test.go b/internal/web/controller/feed_test.go
+new file mode 100644
+index 0000000..8dec838
+--- /dev/null
++++ b/internal/web/controller/feed_test.go
+@@ -0,0 +1,59 @@
++package controller
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/gin-contrib/sessions"
++	"github.com/gin-contrib/sessions/cookie"
++	"github.com/gin-gonic/gin"
++	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
++)
++
++func TestFeedController_AuthInheritedFromPanelAPI(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	engine := gin.New()
++	engine.Use(sessions.Sessions("3x-ui", cookie.NewStore([]byte("feed-auth-test-secret"))))
++
++	api := engine.Group("/panel/api")
++	api.Use((&APIController{}).checkAPIAuth)
++	api.Use(middleware.CSRFMiddleware())
++	newFeedController(api.Group("/feeds"))
++
++	for _, method := range []string{http.MethodGet, http.MethodPost} {
++		path := "/panel/api/feeds/status"
++		if method == http.MethodPost {
++			path = "/panel/api/feeds/sync"
++		}
++		t.Run(method, func(t *testing.T) {
++			request := httptest.NewRequest(method, path, nil)
++			request.Header.Set("X-Requested-With", "XMLHttpRequest")
++			response := httptest.NewRecorder()
++			engine.ServeHTTP(response, request)
++			if response.Code != http.StatusUnauthorized {
++				t.Fatalf("unauthenticated %s %s returned %d, want 401", method, path, response.Code)
++			}
++		})
++	}
++}
++
++func TestFeedController_MutationsInheritPanelCSRFProtection(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	engine := gin.New()
++	engine.Use(sessions.Sessions("3x-ui", cookie.NewStore([]byte("feed-csrf-test-secret"))))
++	api := engine.Group("/panel/api")
++	api.Use(func(c *gin.Context) {
++		c.Set("api_authed", false)
++		c.Next()
++	})
++	api.Use(middleware.CSRFMiddleware())
++	newFeedController(api.Group("/feeds"))
++
++	request := httptest.NewRequest(http.MethodPost, "/panel/api/feeds/sync", nil)
++	response := httptest.NewRecorder()
++	engine.ServeHTTP(response, request)
++	if response.Code != http.StatusForbidden {
++		t.Fatalf("feed sync without CSRF token returned %d, want 403", response.Code)
++	}
++}
+diff --git a/internal/web/translation/ar-EG.json b/internal/web/translation/ar-EG.json
+index 1bc15cd..94b34d4 100644
+--- a/internal/web/translation/ar-EG.json
++++ b/internal/web/translation/ar-EG.json
+@@ -123,7 +123,8 @@
+     "donate": "تبرع",
+     "hosts": "المضيفات",
+     "docs": "التوثيق",
+-    "openMenu": "فتح القائمة"
++    "openMenu": "فتح القائمة",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "وسم غير صالح",
+         "badVlessRoute": "أدخل رقماً واحداً بين 0 و65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/en-US.json b/internal/web/translation/en-US.json
+index 6e8694f..cf2243e 100644
+--- a/internal/web/translation/en-US.json
++++ b/internal/web/translation/en-US.json
+@@ -114,6 +114,7 @@
+     "groups": "Groups",
+     "nodes": "Nodes",
+     "hosts": "Hosts",
++    "feeds": "Feeds",
+     "settings": "Panel Settings",
+     "xray": "Xray Configs",
+     "routing": "Routing",
+@@ -126,6 +127,77 @@
+     "openMenu": "Open menu"
+   },
+   "pages": {
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
++    },
+     "login": {
+       "hello": "Hello",
+       "title": "Welcome",
+diff --git a/internal/web/translation/es-ES.json b/internal/web/translation/es-ES.json
+index 8344411..a927207 100644
+--- a/internal/web/translation/es-ES.json
++++ b/internal/web/translation/es-ES.json
+@@ -123,7 +123,8 @@
+     "donate": "Donar",
+     "hosts": "Hosts",
+     "docs": "Documentación",
+-    "openMenu": "Abrir menú"
++    "openMenu": "Abrir menú",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Etiqueta no válida",
+         "badVlessRoute": "Introduce un único número entre 0 y 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/fa-IR.json b/internal/web/translation/fa-IR.json
+index 7e7d147..02f2c6e 100644
+--- a/internal/web/translation/fa-IR.json
++++ b/internal/web/translation/fa-IR.json
+@@ -123,7 +123,8 @@
+     "donate": "حمایت مالی",
+     "hosts": "میزبان‌ها",
+     "docs": "مستندات",
+-    "openMenu": "باز کردن منو"
++    "openMenu": "باز کردن منو",
++    "feeds": "خوراک‌ها"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "برچسب نامعتبر",
+         "badVlessRoute": "یک عدد بین 0 تا 65535 وارد کنید"
+       }
++    },
++    "feeds": {
++      "title": "مدیریت خوراک‌ها",
++      "subtitle": "مدیریت منابع خروجی و همگام‌سازی زمان‌بندی‌شده.",
++      "loadFailed": "بارگذاری اطلاعات خوراک‌ها ناموفق بود.",
++      "feedSources": "خوراک‌های ثبت‌شده",
++      "feedId": "شناسهٔ خوراک",
++      "configured": "ثبت‌شده",
++      "actions": "عملیات",
++      "addFeed": "افزودن خوراک",
++      "replace": "جایگزینی نشانی",
++      "secretNote": "نشانی‌ها به‌صورت امن ذخیره می‌شوند و در فهرست یا تاریخچهٔ رویدادها نمایش داده نمی‌شوند.",
++      "noFeeds": "هنوز خوراکی ثبت نشده است.",
++      "panelService": "سرویس پنل",
++      "running": "در حال اجرا",
++      "inactive": "متوقف",
++      "xrayCore": "هستهٔ پروکسی",
++      "unavailable": "در دسترس نیست",
++      "healthy": "سالم",
++      "unhealthy": "ناسالم",
++      "scheduledSync": "همگام‌سازی زمان‌بندی‌شده",
++      "active": "فعال",
++      "enabled": "روشن",
++      "disabled": "خاموش",
++      "lastSync": "نتیجهٔ آخرین همگام‌سازی",
++      "success": "موفق",
++      "failed": "ناموفق",
++      "never": "هرگز",
++      "syncControls": "همگام‌سازی",
++      "lastSuccess": "آخرین همگام‌سازی موفق",
++      "nextRun": "اجرای بعدی",
++      "syncNow": "همگام‌سازی اکنون",
++      "syncComplete": "همگام‌سازی خوراک‌ها انجام شد.",
++      "syncFailed": "همگام‌سازی ناموفق بود؛ پیکربندی فعال قبلی حفظ شد.",
++      "scheduleTitle": "زمان‌بندی خودکار",
++      "scheduleDescription": "فاصلهٔ اجرای زمان‌سنج سرویس؛ تغییرات بلافاصله اعمال می‌شوند.",
++      "intervalMinutes": "فاصله به دقیقه",
++      "intervalRange": "عدد صحیحی بین ۱ تا ۱۴۴۰ دقیقه وارد کنید.",
++      "intervalInvalid": "یک عدد صحیح بین ۱ تا ۱۴۴۰ دقیقه وارد کنید.",
++      "scheduleSaved": "زمان‌بندی همگام‌سازی به‌روزرسانی شد.",
++      "scheduleFailed": "به‌روزرسانی زمان‌بندی ناموفق بود.",
++      "recentEvents": "رویدادهای اخیر",
++      "noEvents": "رویداد تازه‌ای وجود ندارد.",
++      "backups": "نسخه‌های پشتیبان خوراک",
++      "noBackups": "نسخهٔ پشتیبانی موجود نیست.",
++      "restore": "بازگردانی",
++      "restoreTitle": "این نسخهٔ پشتیبان بازگردانی شود؟",
++      "restoreDescription": "فهرست خوراک جایگزین و پیکربندی مدیریت‌شده دوباره اعمال می‌شود؛ پیش از آن از وضعیت فعلی نسخهٔ پشتیبان گرفته خواهد شد.",
++      "restoreComplete": "نسخهٔ پشتیبان بازگردانی شد.",
++      "restoreFailed": "بازگردانی ناموفق بود؛ فهرست خوراک قبلی حفظ شد.",
++      "xrayVersion": "نسخهٔ هسته",
++      "addTitle": "افزودن خوراک",
++      "addDescription": "نشانی HTTPS را وارد کنید. پیش از ذخیره اعتبارسنجی می‌شود و پس از آن نمایش داده نخواهد شد.",
++      "replaceTitle": "جایگزینی نشانی خوراک",
++      "replaceDescription": "نشانی HTTPS جدید را دوباره وارد کنید؛ نشانی فعلی نمایش داده نمی‌شود.",
++      "feedUrl": "نشانی خوراک HTTPS",
++      "saveFailed": "ذخیرهٔ خوراک ناموفق بود؛ نشانی و قالب خروجی‌های آن را بررسی کنید.",
++      "feedAdded": "خوراک افزوده شد.",
++      "feedReplaced": "نشانی خوراک جایگزین شد.",
++      "removeTitle": "این خوراک حذف شود؟",
++      "removeDescription": "این خوراک حذف می‌شود و خوراک‌های دیگر بدون تغییر می‌مانند.",
++      "removeFailed": "حذف خوراک ناموفق بود.",
++      "feedRemoved": "خوراک حذف شد.",
++      "events": {
++        "feed_added": "خوراک افزوده شد",
++        "feed_replaced": "نشانی خوراک جایگزین شد",
++        "feed_removed": "خوراک حذف شد",
++        "sync_succeeded": "همگام‌سازی انجام شد",
++        "sync_failed": "همگام‌سازی ناموفق بود",
++        "backup_restored": "نسخهٔ پشتیبان بازگردانی شد"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/id-ID.json b/internal/web/translation/id-ID.json
+index 2140c0a..a21dba8 100644
+--- a/internal/web/translation/id-ID.json
++++ b/internal/web/translation/id-ID.json
+@@ -123,7 +123,8 @@
+     "donate": "Donasi",
+     "hosts": "Host",
+     "docs": "Dokumentasi",
+-    "openMenu": "Buka menu"
++    "openMenu": "Buka menu",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Tag tidak valid",
+         "badVlessRoute": "Masukkan satu angka antara 0 dan 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/ja-JP.json b/internal/web/translation/ja-JP.json
+index dfe8876..21335a4 100644
+--- a/internal/web/translation/ja-JP.json
++++ b/internal/web/translation/ja-JP.json
+@@ -123,7 +123,8 @@
+     "donate": "寄付",
+     "hosts": "ホスト",
+     "docs": "ドキュメント",
+-    "openMenu": "メニューを開く"
++    "openMenu": "メニューを開く",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "無効なタグ",
+         "badVlessRoute": "0〜65535 の単一の数値を入力してください"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/pt-BR.json b/internal/web/translation/pt-BR.json
+index 4c3f5fc..734a34a 100644
+--- a/internal/web/translation/pt-BR.json
++++ b/internal/web/translation/pt-BR.json
+@@ -123,7 +123,8 @@
+     "donate": "Doar",
+     "hosts": "Hosts",
+     "docs": "Documentação",
+-    "openMenu": "Abrir menu"
++    "openMenu": "Abrir menu",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Tag inválida",
+         "badVlessRoute": "Insira um único número entre 0 e 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/ru-RU.json b/internal/web/translation/ru-RU.json
+index 21e0876..33946d9 100644
+--- a/internal/web/translation/ru-RU.json
++++ b/internal/web/translation/ru-RU.json
+@@ -123,7 +123,8 @@
+     "donate": "Поддержать",
+     "hosts": "Хосты",
+     "docs": "Документация",
+-    "openMenu": "Открыть меню"
++    "openMenu": "Открыть меню",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Недопустимый тег",
+         "badVlessRoute": "Введите одно число от 0 до 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/tr-TR.json b/internal/web/translation/tr-TR.json
+index 9ee2161..5d90a1f 100644
+--- a/internal/web/translation/tr-TR.json
++++ b/internal/web/translation/tr-TR.json
+@@ -123,7 +123,8 @@
+     "donate": "Bağış Yap",
+     "hosts": "Host'lar",
+     "docs": "Belgeler",
+-    "openMenu": "Menüyü aç"
++    "openMenu": "Menüyü aç",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Geçersiz etiket",
+         "badVlessRoute": "0 ile 65535 arasında tek bir sayı girin"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/uk-UA.json b/internal/web/translation/uk-UA.json
+index 3c71f7f..e275bbd 100644
+--- a/internal/web/translation/uk-UA.json
++++ b/internal/web/translation/uk-UA.json
+@@ -123,7 +123,8 @@
+     "donate": "Підтримати",
+     "hosts": "Хости",
+     "docs": "Документація",
+-    "openMenu": "Відкрити меню"
++    "openMenu": "Відкрити меню",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Недійсний тег",
+         "badVlessRoute": "Введіть одне число від 0 до 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/vi-VN.json b/internal/web/translation/vi-VN.json
+index 6d4befb..7f53a9a 100644
+--- a/internal/web/translation/vi-VN.json
++++ b/internal/web/translation/vi-VN.json
+@@ -123,7 +123,8 @@
+     "donate": "Quyên góp",
+     "hosts": "Hosts",
+     "docs": "Tài liệu",
+-    "openMenu": "Mở menu"
++    "openMenu": "Mở menu",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "Tag không hợp lệ",
+         "badVlessRoute": "Nhập một số duy nhất từ 0 đến 65535"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/zh-CN.json b/internal/web/translation/zh-CN.json
+index df1083d..1872d52 100644
+--- a/internal/web/translation/zh-CN.json
++++ b/internal/web/translation/zh-CN.json
+@@ -123,7 +123,8 @@
+     "donate": "捐赠",
+     "hosts": "主机",
+     "docs": "文档",
+-    "openMenu": "打开菜单"
++    "openMenu": "打开菜单",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "无效的标签",
+         "badVlessRoute": "请输入 0 到 65535 之间的单个数字"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {
+diff --git a/internal/web/translation/zh-TW.json b/internal/web/translation/zh-TW.json
+index b3c8f2d..53264f1 100644
+--- a/internal/web/translation/zh-TW.json
++++ b/internal/web/translation/zh-TW.json
+@@ -123,7 +123,8 @@
+     "donate": "捐贈",
+     "hosts": "Hosts",
+     "docs": "文件",
+-    "openMenu": "開啟選單"
++    "openMenu": "開啟選單",
++    "feeds": "Feeds"
+   },
+   "pages": {
+     "login": {
+@@ -1953,6 +1954,77 @@
+         "badTag": "無效的標籤",
+         "badVlessRoute": "請輸入 0 到 65535 之間的單一數字"
+       }
++    },
++    "feeds": {
++      "title": "Feed management",
++      "subtitle": "Manage protected outbound feeds and scheduled synchronization.",
++      "loadFailed": "Feed management data could not be loaded.",
++      "feedSources": "Configured feeds",
++      "feedId": "Feed ID",
++      "configured": "Configured",
++      "actions": "Actions",
++      "addFeed": "Add feed",
++      "replace": "Replace URL",
++      "secretNote": "Feed URLs are stored securely and are never shown in this list or the event history.",
++      "noFeeds": "No feeds configured yet.",
++      "panelService": "Panel service",
++      "running": "Running",
++      "inactive": "Inactive",
++      "xrayCore": "Xray core",
++      "unavailable": "Unavailable",
++      "healthy": "Healthy",
++      "unhealthy": "Unhealthy",
++      "scheduledSync": "Scheduled sync",
++      "active": "Active",
++      "enabled": "Enabled",
++      "disabled": "Disabled",
++      "lastSync": "Last sync result",
++      "success": "Success",
++      "failed": "Failed",
++      "never": "Never",
++      "syncControls": "Synchronization",
++      "lastSuccess": "Last successful sync",
++      "nextRun": "Next scheduled run",
++      "syncNow": "Synchronize now",
++      "syncComplete": "Feed synchronization completed.",
++      "syncFailed": "Feed synchronization failed. The previous active configuration was preserved.",
++      "scheduleTitle": "Automatic schedule",
++      "scheduleDescription": "Systemd timer cadence. Changes take effect immediately.",
++      "intervalMinutes": "Interval in minutes",
++      "intervalRange": "Choose a whole number from 1 to 1440 minutes.",
++      "intervalInvalid": "Enter a whole number from 1 to 1440 minutes.",
++      "scheduleSaved": "Synchronization schedule updated.",
++      "scheduleFailed": "The synchronization schedule could not be updated.",
++      "recentEvents": "Recent events",
++      "noEvents": "No recent events.",
++      "backups": "Feed backups",
++      "noBackups": "No feed backups are available.",
++      "restore": "Restore",
++      "restoreTitle": "Restore this feed backup?",
++      "restoreDescription": "This replaces the current feed catalog and reapplies the managed Xray configuration. The current state is backed up first.",
++      "restoreComplete": "Feed backup restored.",
++      "restoreFailed": "The backup could not be restored. The previous feed catalog was preserved.",
++      "xrayVersion": "Xray version",
++      "addTitle": "Add a feed",
++      "addDescription": "Enter an HTTPS feed URL. It is validated before being saved and will not be displayed again.",
++      "replaceTitle": "Replace feed URL",
++      "replaceDescription": "Re-enter the new HTTPS URL. The current URL is not shown.",
++      "feedUrl": "HTTPS feed URL",
++      "saveFailed": "The feed could not be saved. Check that the URL is valid and the feed contains supported outbounds.",
++      "feedAdded": "Feed added.",
++      "feedReplaced": "Feed URL replaced.",
++      "removeTitle": "Remove this feed?",
++      "removeDescription": "Feed {id} will be removed. Remaining feeds are unchanged.",
++      "removeFailed": "The feed could not be removed.",
++      "feedRemoved": "Feed removed.",
++      "events": {
++        "feed_added": "Feed added",
++        "feed_replaced": "Feed URL replaced",
++        "feed_removed": "Feed removed",
++        "sync_succeeded": "Synchronization completed",
++        "sync_failed": "Synchronization failed",
++        "backup_restored": "Backup restored"
++      }
+     }
+   },
+   "tgbot": {

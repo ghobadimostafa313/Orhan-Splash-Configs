@@ -123,15 +123,18 @@ def bytes_field(number, value):
 
 
 class FeedValidationTests(unittest.TestCase):
-    def test_extracts_only_five_whitelisted_vless_outbounds(self):
-        result = installer.parse_feed(json.dumps(feed_doc()).encode())
+    def test_extracts_more_than_five_whitelisted_vless_outbounds(self):
+        payload = {"outbounds": [endpoint(i) for i in range(1, 9)]}
+        result = installer.parse_feed(json.dumps(payload).encode())
 
-        self.assertEqual([item["tag"] for item in result], [f"ads-egress-{i}" for i in range(1, 6)])
+        self.assertEqual(
+            [item["tag"] for item in result],
+            [f"ads-egress-{i}" for i in range(1, 9)],
+        )
         self.assertTrue(all(item["protocol"] == "vless" for item in result))
         self.assertNotIn("untrusted-1", json.dumps(result))
         self.assertNotIn("inbounds", json.dumps(result))
         self.assertNotIn("routing", json.dumps(result))
-        self.assertNotIn("ignored-untrusted-outbound", json.dumps(result))
 
     def test_builds_exact_full_config_feed_with_safe_dialer_dependency(self):
         built = installer.parse_feed(
@@ -209,12 +212,81 @@ class FeedValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(installer.ConfigError, "duplicate outbound tags"):
             installer.parse_feed(json.dumps(payload).encode())
 
-    def test_requires_exactly_five_vless_outbounds(self):
-        for count in (4, 6):
-            with self.subTest(count=count), self.assertRaisesRegex(
-                installer.ConfigError, "exactly five"
-            ):
-                installer.parse_feed(json.dumps({"outbounds": [endpoint(i) for i in range(count)]}).encode())
+    def test_accepts_any_positive_count_and_rejects_empty_or_unknown_entries(self):
+        for count in (1, 2, 4, 5, 6, 25):
+            with self.subTest(count=count):
+                result = installer.parse_feed(
+                    json.dumps({"outbounds": [endpoint(i) for i in range(1, count + 1)]}).encode()
+                )
+                self.assertEqual(len(result), count)
+        with self.assertRaisesRegex(installer.ConfigError, "at least one"):
+            installer.parse_feed(b'{"outbounds":[]}')
+        with self.assertRaisesRegex(installer.ConfigError, "unsupported outbound protocol"):
+            installer.parse_feed(b'[{"protocol":"unknown","settings":{}}]')
+
+    def test_supports_mixed_safe_proxy_outbound_protocols(self):
+        vmess = {
+            "protocol": "vmess",
+            "settings": {"vnext": [{
+                "address": "vmess.example.net", "port": 443,
+                "users": [{"id": "00000000-0000-4000-8000-000000000101",
+                           "alterId": 0, "security": "auto"}],
+            }]},
+        }
+        trojan = {
+            "protocol": "trojan",
+            "settings": {"servers": [{
+                "address": "trojan.example.net", "port": 443, "password": "secret-test",
+            }]},
+            "streamSettings": {"network": "tcp", "security": "tls"},
+        }
+        shadowsocks = {
+            "protocol": "shadowsocks",
+            "settings": {"servers": [{
+                "address": "ss.example.net", "port": 443,
+                "method": "aes-256-gcm", "password": "secret-test",
+            }]},
+        }
+        socks = {
+            "protocol": "socks",
+            "settings": {"servers": [{
+                "address": "socks.example.net", "port": 1080,
+                "users": [{"user": "test", "pass": "secret-test"}],
+            }]},
+        }
+        http_proxy = {
+            "protocol": "http",
+            "settings": {"servers": [{
+                "address": "http.example.net", "port": 8080,
+            }]},
+        }
+        result = installer.parse_feed(json.dumps([
+            endpoint(1), vmess, trojan, shadowsocks, socks, http_proxy,
+        ]).encode())
+
+        self.assertEqual(
+            [item["protocol"] for item in result],
+            ["vless", "vmess", "trojan", "shadowsocks", "socks", "http"],
+        )
+        self.assertEqual([item["tag"] for item in result], [f"ads-egress-{i}" for i in range(1, 7)])
+        self.assertEqual(
+            result[2]["settings"]["servers"][0]["password"], "secret-test"
+        )
+        self.assertEqual(
+            result[4]["settings"]["servers"][0]["users"][0]["pass"], "secret-test"
+        )
+
+    def test_rejects_unsupported_or_malformed_mixed_outbounds(self):
+        for payload in (
+            [{"protocol": "vmess", "settings": {"vnext": []}}],
+            [{"protocol": "trojan", "settings": {"servers": []}}],
+            [{"protocol": "shadowsocks", "settings": {"servers": [{
+                "address": "ss.example.net", "port": 443,
+                "method": "unsupported", "password": "secret",
+            }]}}],
+        ):
+            with self.subTest(payload=payload), self.assertRaises(installer.ConfigError):
+                installer.parse_feed(json.dumps(payload).encode())
 
     def test_rejects_duplicate_json_keys(self):
         with self.assertRaisesRegex(installer.ConfigError, "duplicate object keys"):
@@ -383,6 +455,95 @@ class FeedPromptTests(unittest.TestCase):
                     ):
                         installer.prompt_feed(path)
                     self.assertFalse(path.exists())
+
+
+class FeedCatalogTests(unittest.TestCase):
+    def test_feeds_are_independently_added_replaced_removed_and_redacted(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            urls = [
+                "https://one.example.net/feed.json",
+                "https://two.example.net/private-feed?token=secret",
+                "https://three.example.net/config.json",
+            ]
+            with (
+                mock.patch.object(installer, "validate_feed_url", side_effect=lambda value, **_: value),
+                mock.patch.object(installer, "_validate_feed_payload"),
+            ):
+                first = installer.add_feed_to_catalog(path, urls[0])
+                second = installer.add_feed_to_catalog(path, urls[1])
+                third = installer.add_feed_to_catalog(path, urls[2])
+                self.assertEqual(
+                    [item["id"] for item in installer.read_feed_catalog(path)],
+                    [first["id"], second["id"], third["id"]],
+                )
+                installer.replace_feed_in_catalog(path, second["id"], urls[0])
+                remaining = installer.remove_feed_from_catalog(path, first["id"])
+
+            self.assertEqual([item["id"] for item in remaining], [second["id"], third["id"]])
+            self.assertEqual(
+                [item["url"] for item in installer.read_feed_catalog(path)],
+                [urls[0], urls[2]],
+            )
+            redacted = json.dumps(installer.redacted_feed_list(installer.read_feed_catalog(path)))
+            for url in urls:
+                self.assertNotIn(url, redacted)
+            if os.name == "posix":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_feed_is_rejected_before_catalog_write(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            with (
+                mock.patch.object(installer, "validate_feed_url", return_value="https://feed.example/feed"),
+                mock.patch.object(
+                    installer, "_validate_feed_payload",
+                    side_effect=installer.ConfigError("The feed contains an unsupported outbound protocol."),
+                ),
+            ):
+                with self.assertRaisesRegex(installer.ConfigError, "unsupported outbound"):
+                    installer.add_feed_to_catalog(path, "https://feed.example/feed")
+            self.assertFalse(path.exists())
+
+    def test_catalog_persistence_failure_preserves_existing_feeds(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            initial = [{"id": "0123456789abcdef", "url": "https://feed.example/old"}]
+            installer.write_feed_catalog(path, initial)
+            old_bytes = path.read_bytes()
+            with (
+                mock.patch.object(installer, "validate_feed_url", side_effect=lambda value, **_: value),
+                mock.patch.object(installer, "_validate_feed_payload"),
+                mock.patch.object(installer, "_private_write", side_effect=OSError("disk full")),
+            ):
+                with self.assertRaises(OSError):
+                    installer.replace_feed_in_catalog(
+                        path, initial[0]["id"], "https://feed.example/new"
+                    )
+            self.assertEqual(path.read_bytes(), old_bytes)
+
+    def test_multiple_namespaced_feeds_keep_unique_tags_and_legacy_dependencies(self):
+        first = installer._namespace_feed_endpoints(
+            "0123456789abcdef",
+            installer.parse_feed(json.dumps({"outbounds": [endpoint(i) for i in range(1, 8)]}).encode()),
+        )
+        second = installer._namespace_feed_endpoints(
+            "fedcba9876543210",
+            installer.parse_feed(json.dumps([legacy_config(1)]).encode()),
+        )
+        combined = first + second
+        tags = [item["tag"] for item in combined]
+        self.assertEqual(len(tags), len(set(tags)))
+        self.assertEqual(len([tag for tag in tags if tag.startswith("ads-egress-")]), 8)
+        proxy = next(item for item in combined if item.get("protocol") == "vless" and
+                     item.get("streamSettings", {}).get("sockopt"))
+        transport = next(item for item in combined if item.get("tag") == proxy["streamSettings"]["sockopt"]["dialerProxy"])
+        self.assertEqual(transport["protocol"], "freedom")
+
+    def test_empty_feed_set_removes_ads_balancer_and_route(self):
+        result = installer.prepare_template(template_fixture(), [])
+        self.assertFalse(any(item.get("tag") == installer.BALANCER_TAG for item in result["routing"].get("balancers", [])))
+        self.assertFalse(any(rule.get("balancerTag") == installer.BALANCER_TAG for rule in result["routing"]["rules"]))
 
 
 class FeedRefreshTests(unittest.TestCase):
@@ -823,8 +984,8 @@ class StorageAndDatabaseTests(unittest.TestCase):
         bootstrap = (root / "bootstrap.sh").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8")
         self.assertIn(
-            "https://raw.githubusercontent.com/mehmetdeveloperteam/Fragment_Ads/"
-            "mehmetdeveloperteam-one-command-fragment-ads/bootstrap.sh' \\",
+            "https://raw.githubusercontent.com/ghobadimostafa313/Orhan-Splash-Configs/"
+            "main/bootstrap.sh' \\",
             readme,
         )
         self.assertIn('sudo bash "$bootstrap"', readme)
@@ -832,19 +993,17 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertNotIn("bootstrap.sh | sudo bash", readme)
         self.assertIn("URL HTTPS و فشردن Enter", readme)
         self.assertIn(
-            'ARCHIVE_URL="https://codeload.github.com/mehmetdeveloperteam/Fragment_Ads/tar.gz/${SOURCE_REF}"',
+            'ARCHIVE_URL="https://codeload.github.com/ghobadimostafa313/Orhan-Splash-Configs/tar.gz/${SOURCE_REF}"',
             bootstrap,
         )
-        self.assertIn(
-            'SOURCE_REF="mehmetdeveloperteam-one-command-fragment-ads"', bootstrap
-        )
+        self.assertIn('SOURCE_REF="main"', bootstrap)
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
         self.assertIn('bash "${STAGE_DIR}/install.sh"', bootstrap)
         self.assertIn(
-            "prompt-feed --output /etc/x-ui/ads-feed.url",
+            'python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"',
             (root / "install.sh").read_text(encoding="utf-8"),
         )
-        self.assertNotIn("git clone", readme)
+        self.assertIn("scripts/build-panel.sh", readme)
 
     def test_pinned_sanaei_default_template_integrity(self):
         source = (
@@ -1203,7 +1362,9 @@ class StorageAndDatabaseTests(unittest.TestCase):
         panel_started = script.index(
             'systemctl start "${SERVICE}" || die "The newly installed Sanaei service failed to start."'
         )
-        feed_prompt = script.index('prompt-feed --output /etc/x-ui/ads-feed.url')
+        feed_prompt = script.index(
+            'python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"'
+        )
         feed_sync = script.index('bash /usr/local/sbin/fragment-ads-update-feed')
         print_username = script.index(
             'printf \'Panel username: %s\\n\' "${XUI_USERNAME}"'
@@ -1236,7 +1397,8 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertEqual(
             timer_settings,
             [
-                ["OnCalendar", "*-*-* *:0/5:00"],
+                ["OnBootSec", "5min"],
+                ["OnUnitActiveSec", "5min"],
                 ["AccuracySec", "1s"],
             ],
         )
@@ -1256,7 +1418,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertIn("systemctl enable --now", timer_helper)
         self.assertIn('systemctl stop "${TIMER_UNIT}"', timer_helper)
         self.assertIn(
-            "systemd fetches the saved source URL and validates the feed",
+            "systemd fetches and validates every configured feed from the protected catalog",
             timer_helper,
         )
         self.assertIn(
@@ -1267,7 +1429,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
             "An unchanged feed alone does not trigger a config update or restart",
             timer_helper,
         )
-        self.assertIn('systemd-analyze calendar "${CALENDAR_SPEC}"', timer_helper)
+        self.assertIn('systemd-analyze timespan "${DEFAULT_INTERVAL}"', timer_helper)
         self.assertIn("systemctl list-timers --all --no-legend --no-pager", timer_helper)
         self.assertIn("has no scheduled next trigger", timer_helper)
 
@@ -1399,7 +1561,7 @@ install() { return 0; }
             "Sat 2026-12-19 07:30:00 +0330",
             success.stdout,
         )
-        self.assertEqual(success_analyze_calls, ["calendar *-*-* *:0/5:00"])
+        self.assertEqual(success_analyze_calls, ["timespan 5min"])
 
         restarted, restarted_calls, _ = run_helper(initially_active="1")
         self.assertEqual(restarted.returncode, 0, restarted.stderr)
@@ -1454,7 +1616,7 @@ install() { return 0; }
         self.assertNotEqual(invalid_calendar.returncode, 0)
         self.assertIn("systemd rejected", invalid_calendar.stderr)
         self.assertEqual(invalid_calls, [])
-        self.assertEqual(invalid_analyze_calls, ["calendar *-*-* *:0/5:00"])
+        self.assertEqual(invalid_analyze_calls, ["timespan 5min"])
 
         unreadable_list, unreadable_calls, _ = run_helper(list_fail="1")
         self.assertNotEqual(unreadable_list.returncode, 0)
@@ -1488,6 +1650,11 @@ install() { return 0; }
         self.assertIn(
             'install -o root -g root -m 0755 "${HELPER}" '
             "/usr/local/lib/fragment-ads/xray_ads.py",
+            installer_script,
+        )
+        self.assertIn(
+            'install -o root -g root -m 0755 "${ADMIN_HELPER}" '
+            "/usr/local/lib/fragment-ads/admin_backend.py",
             installer_script,
         )
 

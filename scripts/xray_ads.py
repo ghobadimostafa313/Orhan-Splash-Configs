@@ -7,6 +7,7 @@ import argparse
 import getpass
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import os
@@ -29,6 +30,7 @@ from typing import Any
 
 
 FEED_LIMIT = 1024 * 1024
+FEED_CATALOG_LIMIT = 4 * 1024 * 1024
 GEO_LIMIT = 128 * 1024 * 1024
 DEFAULT_TEMPLATE_SHA256 = "636d8e29370a8a9452aaa3032909e2654e8afc02692950b4e44782ef94abce07"
 GEOSITE_URL = (
@@ -37,10 +39,9 @@ GEOSITE_URL = (
 GEOIP_URL = (
     "https://raw.githubusercontent.com/Chocolate4U/Iran-v2ray-rules/release/geoip.dat"
 )
-MANAGED_TAGS = {
-    *(f"ads-egress-{index}" for index in range(1, 6)),
-    *(f"ads-transport-{index}" for index in range(1, 6)),
-}
+MANAGED_TAG_RE = re.compile(
+    r"ads-(?:egress|transport)-(?:[0-9a-f]{16}-)?[1-9][0-9]*$"
+)
 BALANCER_TAG = "ads-balancer"
 LEGACY_DIALER_TAG = "legacy-vless-transport"
 SOCIAL_GEOSITE_CATEGORIES = (
@@ -128,7 +129,32 @@ def _read_default_template(path: Path) -> tuple[bytes, Any]:
     return raw, template
 
 
-def validate_feed_url(value: str) -> str:
+def _resolve_public_addresses(hostname: str) -> set[str]:
+    try:
+        addresses = {
+            item[4][0]
+            for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+        }
+    except OSError:
+        _fail("The feed host could not be resolved.")
+    if not addresses:
+        _fail("The feed host did not resolve to an address.")
+    for address in addresses:
+        try:
+            parsed_ip = ipaddress.ip_address(address)
+        except ValueError:
+            _fail("The feed host resolved to an invalid address.")
+        if (
+            not parsed_ip.is_global
+            or parsed_ip.is_multicast
+            or parsed_ip.is_unspecified
+            or parsed_ip.is_reserved
+        ):
+            _fail("The feed host must resolve only to public IP addresses.")
+    return addresses
+
+
+def validate_feed_url(value: str, *, resolve: bool = True) -> str:
     if not isinstance(value, str) or not value:
         _fail("The feed URL is required.")
     if len(value) > 4096:
@@ -154,24 +180,8 @@ def validate_feed_url(value: str) -> str:
         _fail("The feed URL contains unsupported characters.")
     if re.search(r"%(?![0-9A-Fa-f]{2})", parsed.path + parsed.query):
         _fail("The feed URL contains invalid percent encoding.")
-    try:
-        addresses = {item[4][0] for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)}
-    except OSError:
-        _fail("The feed host could not be resolved.")
-    if not addresses:
-        _fail("The feed host did not resolve to an address.")
-    for address in addresses:
-        try:
-            parsed_ip = ipaddress.ip_address(address)
-        except ValueError:
-            _fail("The feed host resolved to an invalid address.")
-        if (
-            not parsed_ip.is_global
-            or parsed_ip.is_multicast
-            or parsed_ip.is_unspecified
-            or parsed_ip.is_reserved
-        ):
-            _fail("The feed host must resolve only to public IP addresses.")
+    if resolve:
+        _resolve_public_addresses(hostname)
     return value
 
 
@@ -280,7 +290,11 @@ def _read_url(url: str, limit: int) -> bytes:
     )
     context = ssl.create_default_context()
     try:
-        opener = urllib.request.build_opener(_PublicHttpsRedirect(), urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _PublicHttpsRedirect(),
+            _PinnedHttpsHandler(context=context),
+        )
         with opener.open(request, timeout=30) as response:
             final_url = urllib.parse.urlsplit(response.geturl())
             if response.status != 200 or final_url.scheme != "https":
@@ -299,6 +313,42 @@ class _PublicHttpsRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         validate_feed_url(new_url)
         return super().redirect_request(request, response, code, message, headers, new_url)
+
+
+class _PinnedHttpsConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, *, context: ssl.SSLContext, addresses: set[str]):
+        super().__init__(host, context=context)
+        self._public_addresses = sorted(addresses)
+
+    def connect(self) -> None:
+        if self._tunnel_host:
+            _fail("HTTPS proxies are not supported for feed downloads.")
+        last_error: OSError | None = None
+        for address in self._public_addresses:
+            try:
+                sock = socket.create_connection((address, self.port), self.timeout)
+                self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+                return
+            except OSError as exc:
+                last_error = exc
+        if last_error:
+            raise last_error
+        _fail("The feed host has no usable public address.")
+
+
+class _PinnedHttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request: urllib.request.Request):
+        hostname = urllib.parse.urlsplit(request.full_url).hostname
+        if not hostname:
+            _fail("The feed URL is malformed.")
+        addresses = _resolve_public_addresses(hostname)
+        return self.do_open(
+            lambda host, **kwargs: _PinnedHttpsConnection(
+                host, context=self._context, addresses=addresses
+            ),
+            request,
+            context=self._context,
+        )
 
 
 def _hostname(value: Any, label: str) -> str:
@@ -570,6 +620,194 @@ def _build_vless(
     return outbound
 
 
+def _build_common_stream(stream: Any, index: int) -> dict[str, Any]:
+    if not isinstance(stream, dict) or set(stream) - {
+        "network", "security", "tcpSettings", "wsSettings", "grpcSettings",
+        "tlsSettings", "realitySettings",
+    }:
+        _fail(f"Feed entry {index} has unsupported stream settings.")
+    network = stream.get("network", "tcp")
+    if not isinstance(network, str) or network not in {"tcp", "ws", "grpc"}:
+        _fail(f"Feed entry {index} transport is unsupported.")
+    security = stream.get("security", "none")
+    if not isinstance(security, str) or security not in {"none", "tls", "reality"}:
+        _fail(f"Feed entry {index} security mode is unsupported.")
+    result: dict[str, Any] = {
+        "network": network,
+        "security": security,
+        **_transport_settings(network, stream),
+    }
+    if security == "tls":
+        if "realitySettings" in stream:
+            _fail(f"Feed entry {index} has security settings that do not match its mode.")
+        result["tlsSettings"] = _tls_settings(stream.get("tlsSettings", {}))
+    elif security == "reality":
+        if "tlsSettings" in stream:
+            _fail(f"Feed entry {index} has security settings that do not match its mode.")
+        result["realitySettings"] = _reality_settings(stream.get("realitySettings"))
+    elif "tlsSettings" in stream or "realitySettings" in stream:
+        _fail(f"Feed entry {index} has security settings that do not match its mode.")
+    return result
+
+
+def _server_address(server: Any, index: int, protocol: str) -> tuple[str, int]:
+    if not isinstance(server, dict):
+        _fail(f"Feed entry {index} has invalid {protocol} server settings.")
+    address = _hostname(server.get("address"), f"Feed entry {index} address")
+    port = server.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        _fail(f"Feed entry {index} port is invalid.")
+    return address, port
+
+
+def _build_vmess(record: dict[str, Any], index: int) -> dict[str, Any]:
+    settings = record.get("settings")
+    servers = settings.get("vnext") if isinstance(settings, dict) else None
+    if not isinstance(servers, list) or len(servers) != 1:
+        _fail(f"Feed entry {index} must contain exactly one VMess server.")
+    server = servers[0]
+    address, port = _server_address(server, index, "VMess")
+    users = server.get("users")
+    if not isinstance(users, list) or len(users) != 1 or not isinstance(users[0], dict):
+        _fail(f"Feed entry {index} must contain exactly one VMess user.")
+    user = users[0]
+    try:
+        identifier = str(uuid.UUID(user.get("id", "")))
+    except (ValueError, AttributeError, TypeError):
+        _fail(f"Feed entry {index} UUID is invalid.")
+    alter_id = user.get("alterId", 0)
+    if not isinstance(alter_id, int) or isinstance(alter_id, bool) or alter_id != 0:
+        _fail(f"Feed entry {index} uses an unsupported VMess alterId.")
+    security = user.get("security", "auto")
+    if not isinstance(security, str) or security not in {
+        "auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero",
+    }:
+        _fail(f"Feed entry {index} uses unsupported VMess security.")
+    level = user.get("level", 0)
+    if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 255:
+        _fail(f"Feed entry {index} VMess user level is invalid.")
+    if set(user) - {"id", "alterId", "security", "level"}:
+        _fail(f"Feed entry {index} has unsupported VMess user fields.")
+    if set(settings) != {"vnext"} or set(server) != {"address", "port", "users"}:
+        _fail(f"Feed entry {index} has unsupported VMess settings.")
+    return {
+        "protocol": "vmess",
+        "settings": {
+            "vnext": [{
+                "address": address, "port": port,
+                "users": [{"id": identifier, "alterId": 0, "security": security, "level": level}],
+            }]
+        },
+        "streamSettings": _build_common_stream(record.get("streamSettings", {}), index),
+    }
+
+
+def _build_trojan(record: dict[str, Any], index: int) -> dict[str, Any]:
+    settings = record.get("settings")
+    servers = settings.get("servers") if isinstance(settings, dict) else None
+    if not isinstance(servers, list) or len(servers) != 1 or set(settings) != {"servers"}:
+        _fail(f"Feed entry {index} must contain exactly one Trojan server.")
+    server = servers[0]
+    address, port = _server_address(server, index, "Trojan")
+    password = _short_string(server.get("password"), "Trojan password", 256)
+    if not password or set(server) != {"address", "port", "password"}:
+        _fail(f"Feed entry {index} has unsupported Trojan server settings.")
+    return {
+        "protocol": "trojan",
+        "settings": {"servers": [{"address": address, "port": port, "password": password}]},
+        "streamSettings": _build_common_stream(record.get("streamSettings", {}), index),
+    }
+
+
+def _build_shadowsocks(record: dict[str, Any], index: int) -> dict[str, Any]:
+    settings = record.get("settings")
+    servers = settings.get("servers") if isinstance(settings, dict) else None
+    if not isinstance(servers, list) or len(servers) != 1 or set(settings) != {"servers"}:
+        _fail(f"Feed entry {index} must contain exactly one Shadowsocks server.")
+    server = servers[0]
+    address, port = _server_address(server, index, "Shadowsocks")
+    method = server.get("method")
+    supported_methods = {
+        "aes-128-gcm", "aes-256-gcm", "chacha20-poly1305",
+        "chacha20-ietf-poly1305", "xchacha20-poly1305",
+    }
+    password = _short_string(server.get("password"), "Shadowsocks password", 256)
+    if (
+        method not in supported_methods or not password
+        or set(server) != {"address", "port", "method", "password"}
+        or "streamSettings" in record
+    ):
+        _fail(f"Feed entry {index} has unsupported Shadowsocks settings.")
+    return {
+        "protocol": "shadowsocks",
+        "settings": {
+            "servers": [{"address": address, "port": port, "method": method, "password": password}]
+        },
+    }
+
+
+def _build_socks_or_http(record: dict[str, Any], index: int) -> dict[str, Any]:
+    protocol = record["protocol"]
+    settings = record.get("settings")
+    servers = settings.get("servers") if isinstance(settings, dict) else None
+    if not isinstance(servers, list) or len(servers) != 1 or set(settings) != {"servers"}:
+        _fail(f"Feed entry {index} must contain exactly one {protocol} server.")
+    server = servers[0]
+    address, port = _server_address(server, index, protocol)
+    if set(server) - {"address", "port", "users"}:
+        _fail(f"Feed entry {index} has unsupported {protocol} server settings.")
+    output_server: dict[str, Any] = {"address": address, "port": port}
+    users = server.get("users", [])
+    if not isinstance(users, list) or len(users) > 1:
+        _fail(f"Feed entry {index} must contain at most one {protocol} user.")
+    if users:
+        user = users[0]
+        if (
+            not isinstance(user, dict) or set(user) - {"user", "pass"}
+            or not isinstance(user.get("user"), str)
+            or not isinstance(user.get("pass"), str)
+            or not user["user"] or not user["pass"]
+        ):
+            _fail(f"Feed entry {index} has invalid {protocol} credentials.")
+        output_server["users"] = [{"user": _short_string(user["user"], "Proxy user", 256),
+                                   "pass": _short_string(user["pass"], "Proxy password", 256)}]
+    if protocol == "socks":
+        version = settings.get("version", "5")
+        if version != "5" or set(settings) - {"servers", "version"}:
+            _fail(f"Feed entry {index} uses unsupported SOCKS settings.")
+        result_settings = {"servers": [output_server], "version": "5"}
+    else:
+        if set(settings) != {"servers"}:
+            _fail(f"Feed entry {index} has unsupported HTTP proxy settings.")
+        result_settings = {"servers": [output_server]}
+    if "streamSettings" in record or set(record) - {"tag", "protocol", "settings"}:
+        _fail(f"Feed entry {index} has unsupported {protocol} outbound fields.")
+    return {"protocol": protocol, "settings": result_settings}
+
+
+def _build_outbound(record: Any, index: int) -> dict[str, Any]:
+    if not isinstance(record, dict):
+        _fail(f"Feed entry {index} is not an outbound object.")
+    protocol = record.get("protocol")
+    if protocol == "vless":
+        return _build_vless(record, index)
+    if protocol == "vmess":
+        return _build_vmess(record, index)
+    if protocol == "trojan":
+        return _build_trojan(record, index)
+    if protocol == "shadowsocks":
+        return _build_shadowsocks(record, index)
+    if protocol in {"socks", "http"}:
+        return _build_socks_or_http(record, index)
+    _fail(f"Feed entry {index} uses an unsupported outbound protocol.")
+
+
+def _is_managed_tag(value: Any) -> bool:
+    return isinstance(value, str) and (
+        value in LEGACY_ADS_TAGS or bool(MANAGED_TAG_RE.fullmatch(value))
+    )
+
+
 def _redirect_target(value: Any, index: int) -> str:
     if not isinstance(value, str):
         _fail(f"Feed entry {index} has an invalid legacy redirect.")
@@ -586,7 +824,7 @@ def _redirect_target(value: Any, index: int) -> str:
     return f"{address}:{port}"
 
 
-def _build_config_entry(document: Any, index: int) -> tuple[dict[str, Any], dict[str, Any], str]:
+def _build_config_entry(document: Any, index: int) -> list[dict[str, Any]]:
     if not isinstance(document, dict) or not isinstance(document.get("outbounds"), list):
         _fail(f"Feed entry {index} must be a full Xray config with an outbounds array.")
     outbounds = document["outbounds"]
@@ -596,38 +834,40 @@ def _build_config_entry(document: Any, index: int) -> tuple[dict[str, Any], dict
     if len(tags) != len(set(tags)):
         _fail(f"Feed entry {index} contains duplicate outbound tags.")
 
-    named_proxy = [item for item in outbounds if item.get("tag") == "proxy"]
-    if len(named_proxy) != 1 or named_proxy[0].get("protocol") != "vless":
-        _fail(f"Feed entry {index} must contain exactly one proxy VLESS outbound.")
-    if sum(1 for item in outbounds if item.get("protocol") == "vless") != 1:
-        _fail(f"Feed entry {index} contains unexpected additional VLESS outbounds.")
     dependencies = [
         item for item in outbounds if item.get("tag") == LEGACY_DIALER_TAG
     ]
-    if len(dependencies) != 1:
-        _fail(f"Feed entry {index} must contain exactly one legacy transport dependency.")
-    dependency = dependencies[0]
-    if (
-        dependency.get("protocol") != "freedom"
-        or set(dependency) != {"tag", "protocol", "settings"}
-        or not isinstance(dependency.get("settings"), dict)
-        or set(dependency["settings"]) != {"redirect"}
-    ):
-        _fail(f"Feed entry {index} has an unsupported legacy transport dependency.")
-    redirect = _redirect_target(dependency["settings"]["redirect"], index)
-    transport = {
-        "tag": f"ads-transport-{index}",
-        "protocol": "freedom",
-        "settings": {"redirect": redirect},
-    }
-    proxy = _build_vless(
-        named_proxy[0],
-        index,
-        expected_dialer=LEGACY_DIALER_TAG,
-        output_dialer=transport["tag"],
-        strict=True,
-    )
-    return transport, proxy, redirect
+    if dependencies:
+        named_proxy = [item for item in outbounds if item.get("tag") == "proxy"]
+        if len(dependencies) != 1 or len(named_proxy) != 1 or named_proxy[0].get("protocol") != "vless":
+            _fail(f"Feed entry {index} has an unsupported legacy VLESS dependency.")
+        dependency = dependencies[0]
+        if (
+            dependency.get("protocol") != "freedom"
+            or set(dependency) != {"tag", "protocol", "settings"}
+            or not isinstance(dependency.get("settings"), dict)
+            or set(dependency["settings"]) != {"redirect"}
+        ):
+            _fail(f"Feed entry {index} has an unsupported legacy transport dependency.")
+        redirect = _redirect_target(dependency["settings"]["redirect"], index)
+        transport_tag = f"ads-transport-{index}"
+        proxy = _build_vless(
+            named_proxy[0], index, expected_dialer=LEGACY_DIALER_TAG,
+            output_dialer=transport_tag, strict=True,
+        )
+        return [
+            {"tag": transport_tag, "protocol": "freedom", "settings": {"redirect": redirect}},
+            proxy,
+        ]
+    built = []
+    for outbound in outbounds:
+        protocol = outbound.get("protocol")
+        if protocol in {"freedom", "blackhole"}:
+            continue
+        built.append(_build_outbound(outbound, index))
+    if not built:
+        _fail(f"Feed entry {index} has no supported proxy outbound.")
+    return built
 
 
 def parse_feed(payload: bytes) -> list[dict[str, Any]]:
@@ -648,33 +888,235 @@ def parse_feed(payload: bytes) -> list[dict[str, Any]]:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         _fail("The feed is not valid UTF-8 JSON or contains duplicate object keys.")
-    if isinstance(document, list) and any(
-        isinstance(item, dict) and "outbounds" in item for item in document
+    if isinstance(document, list) and document and all(
+        isinstance(item, dict) and isinstance(item.get("outbounds"), list)
+        for item in document
     ):
-        if len(document) != 5:
-            _fail("The feed must contain exactly five full Xray configs.")
-        entries = [
-            _build_config_entry(item, index)
-            for index, item in enumerate(document, start=1)
-        ]
-        redirects = {entry[2] for entry in entries}
-        if len(redirects) != 1:
-            _fail("All five legacy redirect dependencies must use one consistent IPv4:port.")
-        return [
-            outbound
-            for transport, proxy, _ in entries
-            for outbound in (transport, proxy)
-        ]
+        result: list[dict[str, Any]] = []
+        index = 1
+        redirects: set[str] = set()
+        for item in document:
+            built = _build_config_entry(item, index)
+            for outbound in built:
+                tag = outbound.get("tag")
+                if outbound.get("protocol") in {"vless", "vmess", "trojan", "shadowsocks", "socks", "http"}:
+                    if not tag or tag == f"ads-egress-{index}":
+                        outbound["tag"] = f"ads-egress-{index}"
+                    index += 1
+                elif outbound.get("protocol") == "freedom" and isinstance(tag, str) and tag.startswith("ads-transport-"):
+                    redirect = outbound.get("settings", {}).get("redirect")
+                    if isinstance(redirect, str):
+                        redirects.add(redirect)
+            result.extend(built)
+        if len(redirects) > 1:
+            _fail("Legacy redirect dependencies must use one consistent IPv4:port.")
+        return result
     if isinstance(document, list):
         records = document
     elif isinstance(document, dict) and isinstance(document.get("outbounds"), list):
-        records = document["outbounds"]
+        records = [
+            item for item in document["outbounds"]
+            if not isinstance(item, dict) or item.get("protocol") not in {"freedom", "blackhole"}
+        ]
     else:
         _fail("The feed must be a JSON array or contain an outbounds array.")
-    vless_records = [item for item in records if isinstance(item, dict) and item.get("protocol") == "vless"]
-    if len(vless_records) != 5:
-        _fail("The feed must contain exactly five VLESS outbounds.")
-    return [_build_vless(item, index) for index, item in enumerate(vless_records, start=1)]
+    if not records:
+        _fail("The feed must contain at least one supported proxy outbound.")
+    result = []
+    for index, item in enumerate(records, start=1):
+        outbound = _build_outbound(item, index)
+        outbound["tag"] = f"ads-egress-{index}"
+        result.append(outbound)
+    return result
+
+
+def read_feed_catalog(path: Path, *, allow_missing: bool = False) -> list[dict[str, str]]:
+    if path.is_symlink():
+        _fail("The saved feed catalog is unsafe.")
+    if not path.exists():
+        if allow_missing:
+            return []
+        _fail("No feed catalog is configured.")
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > FEED_CATALOG_LIMIT:
+            _fail("The saved feed catalog is unsafe or too large.")
+        if os.name == "posix" and (
+            info.st_mode & 0o077
+            or info.st_nlink != 1
+            or (os.geteuid() == 0 and info.st_uid != 0)
+        ):
+            _fail("The saved feed catalog must be a root-only regular file.")
+        raw = path.read_bytes()
+    except OSError:
+        _fail("The saved feed catalog could not be read.")
+
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    try:
+        document = json.loads(raw, object_pairs_hook=unique_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        _fail("The saved feed catalog is invalid.")
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"version", "feeds"}
+        or document.get("version") != 1
+        or not isinstance(document.get("feeds"), list)
+    ):
+        _fail("The saved feed catalog has an unsupported format.")
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in document["feeds"]:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"id", "url"}
+            or not isinstance(item.get("id"), str)
+            or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
+            or item["id"] in seen
+        ):
+            _fail("The saved feed catalog contains an invalid entry.")
+        seen.add(item["id"])
+        url = validate_feed_url(item.get("url"), resolve=False)
+        result.append({"id": item["id"], "url": url})
+    return result
+
+
+def write_feed_catalog(path: Path, feeds: list[dict[str, str]]) -> None:
+    if path.is_symlink():
+        _fail("Refusing to write through a symbolic link.")
+    if any(
+        not isinstance(item, dict)
+        or set(item) != {"id", "url"}
+        or not isinstance(item.get("id"), str)
+        or not re.fullmatch(r"[a-f0-9]{16}", item["id"])
+        for item in feeds
+    ) or len({item["id"] for item in feeds}) != len(feeds):
+        _fail("The feed catalog entries are invalid.")
+    for item in feeds:
+        validate_feed_url(item["url"], resolve=False)
+    encoded = json.dumps(
+        {"version": 1, "feeds": feeds},
+        separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8") + b"\n"
+    if len(encoded) > FEED_CATALOG_LIMIT:
+        _fail("The feed catalog exceeds its configured size limit.")
+    _private_write(path, encoded)
+
+
+def redacted_feed_list(feeds: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [{"id": item["id"], "status": "configured"} for item in feeds]
+
+
+def _validate_feed_payload(url: str) -> None:
+    payload = _read_url(url, FEED_LIMIT)
+    parse_feed(payload)
+
+
+def add_feed_to_catalog(path: Path, url: str) -> dict[str, str]:
+    checked_url = validate_feed_url(url)
+    _validate_feed_payload(checked_url)
+    feeds = read_feed_catalog(path, allow_missing=True)
+    entry = {"id": secrets.token_hex(8), "url": checked_url}
+    feeds.append(entry)
+    write_feed_catalog(path, feeds)
+    return {"id": entry["id"], "status": "configured"}
+
+
+def replace_feed_in_catalog(path: Path, feed_id: str, url: str) -> dict[str, str]:
+    if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
+        _fail("The selected feed ID is invalid.")
+    checked_url = validate_feed_url(url)
+    _validate_feed_payload(checked_url)
+    feeds = read_feed_catalog(path)
+    for entry in feeds:
+        if entry["id"] == feed_id:
+            entry["url"] = checked_url
+            write_feed_catalog(path, feeds)
+            return {"id": feed_id, "status": "configured"}
+    _fail("The selected feed does not exist.")
+
+
+def remove_feed_from_catalog(path: Path, feed_id: str) -> list[dict[str, str]]:
+    if not isinstance(feed_id, str) or not re.fullmatch(r"[a-f0-9]{16}", feed_id):
+        _fail("The selected feed ID is invalid.")
+    feeds = read_feed_catalog(path)
+    remaining = [entry for entry in feeds if entry["id"] != feed_id]
+    if len(remaining) == len(feeds):
+        _fail("The selected feed does not exist.")
+    write_feed_catalog(path, remaining)
+    return redacted_feed_list(remaining)
+
+
+def initialize_feed_catalog(url_file: Path, catalog_file: Path) -> None:
+    if catalog_file.exists():
+        _fail("A feed catalog already exists; refusing to overwrite it.")
+    url = read_feed_url(url_file)
+    _validate_feed_payload(url)
+    write_feed_catalog(catalog_file, [{"id": secrets.token_hex(8), "url": url}])
+
+
+def _namespace_feed_endpoints(
+    feed_id: str, endpoints: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    mapping: dict[str, str] = {}
+    next_endpoint = 1
+    next_transport = 1
+    for item in endpoints:
+        old_tag = item.get("tag")
+        if not isinstance(old_tag, str):
+            _fail("A validated feed produced an outbound without a tag.")
+        if old_tag.startswith("ads-egress-"):
+            mapping[old_tag] = f"ads-egress-{feed_id}-{next_endpoint}"
+            next_endpoint += 1
+        elif old_tag.startswith("ads-transport-"):
+            mapping[old_tag] = f"ads-transport-{feed_id}-{next_transport}"
+            next_transport += 1
+        else:
+            _fail("A validated feed produced an unexpected outbound tag.")
+    result = json.loads(json.dumps(endpoints))
+    for item in result:
+        item["tag"] = mapping[item["tag"]]
+        stream = item.get("streamSettings")
+        if isinstance(stream, dict):
+            sockopt = stream.get("sockopt")
+            if isinstance(sockopt, dict) and "dialerProxy" in sockopt:
+                old_dialer = sockopt["dialerProxy"]
+                if old_dialer not in mapping:
+                    _fail("A validated feed produced an unresolved outbound dependency.")
+                sockopt["dialerProxy"] = mapping[old_dialer]
+    return result
+
+
+def prepare_from_feed_catalog(
+    db_path: Path,
+    catalog_path: Path,
+    output: Path,
+    feed_output: Path,
+    template_fallback: Path | None = None,
+) -> None:
+    feeds = read_feed_catalog(catalog_path)
+    endpoints: list[dict[str, Any]] = []
+    for feed in feeds:
+        url = validate_feed_url(feed["url"])
+        payload = _read_url(url, FEED_LIMIT)
+        endpoints.extend(_namespace_feed_endpoints(feed["id"], parse_feed(payload)))
+    _private_write(
+        feed_output,
+        (json.dumps(endpoints, separators=(",", ":"), ensure_ascii=False) + "\n").encode(),
+    )
+    connection, template = _load_template(db_path, template_fallback)
+    connection.close()
+    candidate = prepare_template(template, endpoints)
+    _private_write(
+        output,
+        (json.dumps(candidate, separators=(",", ":"), ensure_ascii=False) + "\n").encode(),
+    )
 
 
 def _has_match(rule: dict[str, Any]) -> bool:
@@ -711,7 +1153,7 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
         for item in outbounds
         if not (
             isinstance(item, dict)
-            and item.get("tag") in (MANAGED_TAGS | {BALANCER_TAG} | LEGACY_ADS_TAGS)
+            and (_is_managed_tag(item.get("tag")) or item.get("tag") == BALANCER_TAG)
         )
     ]
     tag_values = [
@@ -814,13 +1256,17 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
             "outboundTag": blocked_tag,
         }
     )
-    ads_rule = {
-        "type": "field",
-        "domain": ["ext:ads_geosite.dat:CATEGORY-ADS-ALL"],
-        "balancerTag": BALANCER_TAG,
-    }
     insertion = max(private_indices + torrent_indices) + 1
-    rules[insertion:insertion] = blocked_rules + [ads_rule]
+    rules[insertion:insertion] = blocked_rules
+    if endpoints:
+        rules.insert(
+            insertion + len(blocked_rules),
+            {
+                "type": "field",
+                "domain": ["ext:ads_geosite.dat:CATEGORY-ADS-ALL"],
+                "balancerTag": BALANCER_TAG,
+            },
+        )
     if routing.get("finalTag") is None:
         routing["finalTag"] = "direct"
 
@@ -831,13 +1277,14 @@ def prepare_template(template: Any, endpoints: list[dict[str, Any]]) -> dict[str
         item for item in balancers
         if not (isinstance(item, dict) and item.get("tag") == BALANCER_TAG)
     ]
-    balancers.append(
-        {
-            "tag": BALANCER_TAG,
-            "selector": ["ads-egress-"],
-            "strategy": {"type": "random"},
-        }
-    )
+    if endpoints:
+        balancers.append(
+            {
+                "tag": BALANCER_TAG,
+                "selector": ["ads-egress-"],
+                "strategy": {"type": "random"},
+            }
+        )
     if outbounds[0] is not direct:
         outbounds.remove(direct)
         outbounds.insert(0, direct)
@@ -1385,9 +1832,14 @@ def main() -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     prompt = subparsers.add_parser("prompt-feed")
     prompt.add_argument("--output", type=Path, required=True)
+    init_catalog = subparsers.add_parser("initialize-feed-catalog")
+    init_catalog.add_argument("--url-file", type=Path, required=True)
+    init_catalog.add_argument("--output", type=Path, required=True)
     prepare = subparsers.add_parser("prepare")
     prepare.add_argument("--db", type=Path, required=True)
-    prepare.add_argument("--url-file", type=Path, required=True)
+    feed_source = prepare.add_mutually_exclusive_group(required=True)
+    feed_source.add_argument("--url-file", type=Path)
+    feed_source.add_argument("--feeds-file", type=Path)
     prepare.add_argument("--output", type=Path, required=True)
     prepare.add_argument("--feed-output", type=Path, required=True)
     prepare.add_argument("--template-fallback", type=Path)
@@ -1433,14 +1885,23 @@ def main() -> int:
     try:
         if args.command == "prompt-feed":
             prompt_feed(args.output)
+        elif args.command == "initialize-feed-catalog":
+            initialize_feed_catalog(args.url_file, args.output)
+            print("Validated the initial feed and created the protected catalog.")
         elif args.command == "prepare":
-            prepare_from_url_file(
-                args.db,
-                args.url_file,
-                args.output,
-                args.feed_output,
-                args.template_fallback,
-            )
+            if args.feeds_file is not None:
+                prepare_from_feed_catalog(
+                    args.db, args.feeds_file, args.output, args.feed_output,
+                    args.template_fallback,
+                )
+            else:
+                prepare_from_url_file(
+                    args.db,
+                    args.url_file,
+                    args.output,
+                    args.feed_output,
+                    args.template_fallback,
+                )
         elif args.command == "apply":
             print(
                 f"Updated {apply_template(args.db, args.candidate, args.template_fallback, args.insert_if_missing)} database rows."

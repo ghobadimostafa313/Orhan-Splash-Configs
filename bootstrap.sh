@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 umask 077
 
-SOURCE_REF="mehmetdeveloperteam-one-command-fragment-ads"
-ARCHIVE_URL="https://codeload.github.com/mehmetdeveloperteam/Fragment_Ads/tar.gz/${SOURCE_REF}"
+SOURCE_REF="main"
+ARCHIVE_URL="https://codeload.github.com/ghobadimostafa313/Orhan-Splash-Configs/tar.gz/${SOURCE_REF}"
 TMP_DIR=""
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }

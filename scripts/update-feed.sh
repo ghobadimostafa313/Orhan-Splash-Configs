@@ -5,8 +5,10 @@ umask 077
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 HELPER="${SCRIPT_DIR}/xray_ads.py"
 [[ -f "${HELPER}" ]] || HELPER="/usr/local/lib/fragment-ads/xray_ads.py"
+ADMIN_HELPER="${SCRIPT_DIR}/admin_backend.py"
+[[ -f "${ADMIN_HELPER}" ]] || ADMIN_HELPER="/usr/local/lib/fragment-ads/admin_backend.py"
 DB="/etc/x-ui/x-ui.db"
-URL_FILE="/etc/x-ui/ads-feed.url"
+FEEDS_FILE="/etc/x-ui/ads-feeds.json"
 ASSET_DIR="/opt/xui-egress"
 FEED_FILE="${ASSET_DIR}/feed.json"
 SERVICE="x-ui"
@@ -86,6 +88,15 @@ cleanup() {
         fi
     fi
     [[ -z "${TMP_DIR}" || ! -d "${TMP_DIR}" ]] || rm -rf -- "${TMP_DIR}"
+    if [[ -f "${ADMIN_HELPER}" ]]; then
+        if (( SUCCESS == 1 && status == 0 )); then
+            python3 "${ADMIN_HELPER}" --record-sync success \
+                || printf 'Could not record the successful sync in the Sanaei dashboard.\n' >&2
+        else
+            python3 "${ADMIN_HELPER}" --record-sync failed \
+                || printf 'Could not record the failed sync in the Sanaei dashboard.\n' >&2
+        fi
+    fi
 }
 trap cleanup EXIT
 
@@ -100,8 +111,8 @@ trap cleanup EXIT
     || die "Verified Chocolate4U geodata is missing; run scripts/update-geodata.sh."
 [[ ! -L "${FEED_FILE}" && ( ! -e "${FEED_FILE}" || -f "${FEED_FILE}" ) ]] \
     || die "The saved feed path is not a regular file."
-[[ ! -L "${URL_FILE}" && ( ! -e "${URL_FILE}" || -f "${URL_FILE}" ) ]] \
-    || die "The saved URL path is not a regular file."
+[[ -s "${FEEDS_FILE}" && ! -L "${FEEDS_FILE}" && -f "${FEEDS_FILE}" ]] \
+    || die "The saved feed catalog is missing or unsafe."
 [[ "$(stat -c '%u' "${DB}")" == 0 && "$(stat -c '%a' "${DB}")" == 600 \
     && "$(stat -c '%h' "${DB}")" == 1 ]] \
     || die "The Sanaei database must be root-owned and mode 0600; rerun install.sh to secure it."
@@ -130,7 +141,7 @@ if systemctl is-active --quiet "${SERVICE}"; then
 fi
 
 python3 "${HELPER}" prepare \
-    --db "${DB}" --url-file "${URL_FILE}" \
+    --db "${DB}" --feeds-file "${FEEDS_FILE}" \
     --output "${TMP_DIR}/candidate.json" \
     --feed-output "${TMP_DIR}/feed.json" \
     "${TEMPLATE_ARGS[@]}"
@@ -167,6 +178,7 @@ BACKUP_FEED="${BACKUP_DIR}/feed.json"
 if [[ -f "${FEED_FILE}" ]]; then
     install -o root -g root -m 0600 "${FEED_FILE}" "${BACKUP_FEED}"
 fi
+install -o root -g root -m 0600 "${FEEDS_FILE}" "${BACKUP_DIR}/ads-feeds.json"
 
 if (( SERVICE_WAS_ACTIVE == 1 )); then
     if ! systemctl stop "${SERVICE}" && systemctl is-active --quiet "${SERVICE}"; then

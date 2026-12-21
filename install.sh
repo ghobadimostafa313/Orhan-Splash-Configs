@@ -4,6 +4,7 @@ umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 HELPER="${SCRIPT_DIR}/scripts/xray_ads.py"
+ADMIN_HELPER="${SCRIPT_DIR}/scripts/admin_backend.py"
 SERVICE="x-ui"
 SANAEI_RELEASE="v3.4.2"
 DB="/etc/x-ui/x-ui.db"
@@ -84,6 +85,7 @@ trap cleanup EXIT
 
 [[ "${EUID}" -eq 0 ]] || die "Run this installer as root (sudo)."
 [[ -f "${HELPER}" ]] || die "The installer helper is missing; clone the complete repository."
+[[ -f "${ADMIN_HELPER}" ]] || die "The admin helper is missing; clone the complete repository."
 [[ -f /etc/os-release ]] || die "Cannot identify the operating system."
 # shellcheck disable=SC1091
 source /etc/os-release
@@ -279,8 +281,20 @@ if (( RESUME_PARTIAL == 1 )); then
 fi
 
 install -d -o root -g root -m 0700 /etc/x-ui
-if [[ ! -s /etc/x-ui/ads-feed.url ]]; then
-    python3 "${HELPER}" prompt-feed --output /etc/x-ui/ads-feed.url
+FEEDS_FILE="/etc/x-ui/ads-feeds.json"
+LEGACY_FEED_FILE="/etc/x-ui/ads-feed.url"
+if [[ -e "${FEEDS_FILE}" || -L "${FEEDS_FILE}" ]]; then
+    [[ -f "${FEEDS_FILE}" && ! -L "${FEEDS_FILE}" && -s "${FEEDS_FILE}" ]] \
+        || die "The saved feed catalog is missing or unsafe."
+elif [[ -e "${LEGACY_FEED_FILE}" || -L "${LEGACY_FEED_FILE}" ]]; then
+    [[ -f "${LEGACY_FEED_FILE}" && ! -L "${LEGACY_FEED_FILE}" ]] \
+        || die "The legacy feed URL path is unsafe."
+    python3 "${HELPER}" initialize-feed-catalog \
+        --url-file "${LEGACY_FEED_FILE}" --output "${FEEDS_FILE}"
+else
+    python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"
+    python3 "${HELPER}" initialize-feed-catalog \
+        --url-file "${LEGACY_FEED_FILE}" --output "${FEEDS_FILE}"
 fi
 
 TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
@@ -329,7 +343,9 @@ fi
 
 install -d -o root -g root -m 0755 /usr/local/lib/fragment-ads
 install -d -o root -g root -m 0755 /usr/local/lib/fragment-ads/systemd
+install -d -o root -g root -m 0700 /var/lib/fragment-ads
 install -o root -g root -m 0755 "${HELPER}" /usr/local/lib/fragment-ads/xray_ads.py
+install -o root -g root -m 0755 "${ADMIN_HELPER}" /usr/local/lib/fragment-ads/admin_backend.py
 install -o root -g root -m 0644 "${DEFAULT_TEMPLATE}" \
     /usr/local/lib/fragment-ads/sanaei-v3.4.2-xray-template.json
 install -o root -g root -m 0755 "${SCRIPT_DIR}/scripts/update-feed.sh" \
@@ -347,6 +363,9 @@ if (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
     bash /usr/local/sbin/fragment-ads-update-feed --bootstrap-default-template
 else
     bash /usr/local/sbin/fragment-ads-update-feed
+fi
+if [[ -f "${LEGACY_FEED_FILE}" && ! -L "${LEGACY_FEED_FILE}" ]]; then
+    rm -f -- "${LEGACY_FEED_FILE}"
 fi
 /usr/local/sbin/fragment-ads-enable-feed-timer
 
