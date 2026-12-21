@@ -1007,6 +1007,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         bootstrap = (root / "bootstrap.sh").read_text(encoding="utf-8")
         readme = (root / "README.md").read_text(encoding="utf-8")
+        build_script = (root / "scripts" / "build-panel.sh").read_text(encoding="utf-8")
         self.assertIn(
             "https://raw.githubusercontent.com/ghobadimostafa313/Orhan-Splash-Configs/"
             "main/bootstrap.sh' \\",
@@ -1026,10 +1027,17 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
         self.assertIn("scripts/remove-installation.sh", bootstrap)
         self.assertIn("scripts/build-panel.sh", bootstrap)
+        self.assertIn("scripts/ensure-npm.sh", bootstrap)
         self.assertIn("scripts/install-panel-patch.sh", bootstrap)
         self.assertIn('bash "${STAGE_DIR}/install.sh"', bootstrap)
+        self.assertLess(
+            bootstrap.index('bash "${STAGE_DIR}/scripts/ensure-npm.sh"'),
+            bootstrap.index('bash "${STAGE_DIR}/scripts/build-panel.sh"'),
+        )
         self.assertNotIn("prompt-feed", (root / "install.sh").read_text(encoding="utf-8"))
         self.assertIn("scripts/build-panel.sh", readme)
+        self.assertIn("npm `10+`", readme)
+        self.assertIn('scripts/ensure-npm.sh" --check', build_script)
 
     def test_removal_script_requires_confirmation_and_verified_backup_before_deletion(self):
         root = Path(__file__).resolve().parents[1]

@@ -123,6 +123,7 @@ for required in \
     install.sh \
     scripts/remove-installation.sh \
     scripts/build-panel.sh \
+    scripts/ensure-npm.sh \
     scripts/install-panel-patch.sh \
     scripts/xray_ads.py \
     scripts/update-feed.sh \
@@ -135,6 +136,7 @@ done
 if (( REMOVE_INSTALLATION == 1 )); then
     bash "${STAGE_DIR}/scripts/remove-installation.sh"
 else
+    bash "${STAGE_DIR}/scripts/ensure-npm.sh"
     bash "${STAGE_DIR}/scripts/build-panel.sh"
     bash "${STAGE_DIR}/install.sh"
     bash "${STAGE_DIR}/scripts/install-panel-patch.sh"

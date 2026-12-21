@@ -25,6 +25,7 @@ done
 node_major="$(node -p 'process.versions.node.split(".")[0]')"
 [[ "${node_major}" =~ ^[0-9]+$ ]] && (( node_major >= 22 )) \
     || die "Node.js 22 or newer is required."
+bash "${ROOT_DIR}/scripts/ensure-npm.sh" --check
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fragment-ads-panel.XXXXXX")"
 SOURCE_DIR="${WORK_DIR}/3x-ui"
