@@ -1,0 +1,45 @@
+name: Pinned Sanaei panel build on Ubuntu 26.04
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/panel-build-ubuntu-26.yml
+      - bootstrap.sh
+      - patches/sanaei-v3.4.2.patch
+      - scripts/build-panel.sh
+      - scripts/compat-typescript-loader.mjs
+      - scripts/ensure-npm.sh
+      - scripts/patch-panel-api-build.py
+      - assets/fonts/**
+      - tests/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ubuntu build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git golang-go nodejs npm gcc python3
+      - name: Check Ubuntu and apt Node.js
+        run: |
+          . /etc/os-release
+          test "${ID}" = ubuntu
+          test "${VERSION_ID}" = 26.04
+          printf 'Ubuntu %s, Node %s, npm %s\n' \
+            "${VERSION_ID}" "$(node --version)" "$(npm --version)"
+      - name: Ensure npm 10
+        run: sudo env PATH="${PATH}" bash scripts/ensure-npm.sh
+      - name: Run focused compatibility tests
+        run: python3 -m unittest discover -s tests -p 'test_panel_node_compat.py' -v
+      - name: Build pinned Sanaei panel
+        run: bash scripts/build-panel.sh

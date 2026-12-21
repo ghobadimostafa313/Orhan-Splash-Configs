@@ -123,8 +123,10 @@ for required in \
     install.sh \
     scripts/remove-installation.sh \
     scripts/build-panel.sh \
+    scripts/compat-typescript-loader.mjs \
     scripts/ensure-npm.sh \
     scripts/install-panel-patch.sh \
+    scripts/patch-panel-api-build.py \
     scripts/xray_ads.py \
     scripts/update-feed.sh \
     assets/sanaei-v3.4.2-xray-template.json \

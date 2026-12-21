@@ -39,6 +39,11 @@ git -C "${SOURCE_DIR}" apply --check "${PATCH_FILE}" \
     || die "The pinned patch does not apply cleanly to Sanaei ${UPSTREAM_TAG}."
 git -C "${SOURCE_DIR}" apply "${PATCH_FILE}"
 
+install -m 0644 "${ROOT_DIR}/scripts/compat-typescript-loader.mjs" \
+    "${SOURCE_DIR}/frontend/scripts/compat-typescript-loader.mjs"
+python3 "${ROOT_DIR}/scripts/patch-panel-api-build.py" \
+    "${SOURCE_DIR}/frontend/package.json"
+
 install -d "${SOURCE_DIR}/frontend/src/assets/fonts"
 install -m 0644 "${ROOT_DIR}/assets/fonts/Gabarito-Variable.ttf" \
     "${SOURCE_DIR}/frontend/src/assets/fonts/Gabarito-Variable.ttf"
