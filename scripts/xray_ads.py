@@ -1061,6 +1061,12 @@ def initialize_feed_catalog(url_file: Path, catalog_file: Path) -> None:
     write_feed_catalog(catalog_file, [{"id": secrets.token_hex(8), "url": url}])
 
 
+def initialize_empty_feed_catalog(catalog_file: Path) -> None:
+    if catalog_file.exists() or catalog_file.is_symlink():
+        _fail("A feed catalog already exists; refusing to overwrite it.")
+    write_feed_catalog(catalog_file, [])
+
+
 def _namespace_feed_endpoints(
     feed_id: str, endpoints: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -1835,6 +1841,10 @@ def main() -> int:
     init_catalog = subparsers.add_parser("initialize-feed-catalog")
     init_catalog.add_argument("--url-file", type=Path, required=True)
     init_catalog.add_argument("--output", type=Path, required=True)
+    init_empty_catalog = subparsers.add_parser("initialize-empty-feed-catalog")
+    init_empty_catalog.add_argument("--output", type=Path, required=True)
+    feed_count = subparsers.add_parser("feed-count")
+    feed_count.add_argument("--catalog", type=Path, required=True)
     prepare = subparsers.add_parser("prepare")
     prepare.add_argument("--db", type=Path, required=True)
     feed_source = prepare.add_mutually_exclusive_group(required=True)
@@ -1888,6 +1898,11 @@ def main() -> int:
         elif args.command == "initialize-feed-catalog":
             initialize_feed_catalog(args.url_file, args.output)
             print("Validated the initial feed and created the protected catalog.")
+        elif args.command == "initialize-empty-feed-catalog":
+            initialize_empty_feed_catalog(args.output)
+            print("Created the protected empty feed catalog.")
+        elif args.command == "feed-count":
+            print(len(read_feed_catalog(args.catalog, allow_missing=True)))
         elif args.command == "prepare":
             if args.feeds_file is not None:
                 prepare_from_feed_catalog(

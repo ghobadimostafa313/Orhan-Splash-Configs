@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -30,6 +31,8 @@ TIMER_UNIT = "fragment-ads-feed-update.timer"
 SERVICE_UNIT = "x-ui.service"
 INTERVAL_MIN = 1
 INTERVAL_MAX = 1440
+NEXT_RUN_RETRIES = 10
+NEXT_RUN_POLL_SECONDS = 0.5
 BACKUP_ID_RE = re.compile(r"feed-[0-9]{8}T[0-9]{6}Z-[0-9]+")
 
 
@@ -135,6 +138,74 @@ def apply_feed_update(*, runner: Callable[..., subprocess.CompletedProcess[str]]
         _fail("Feed synchronization failed; the previous active Xray configuration was preserved.")
 
 
+def _timer_state(
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> tuple[bool, bool]:
+    active_result = _run(
+        ["systemctl", "is-active", "--quiet", TIMER_UNIT], runner=runner
+    )
+    if active_result.returncode not in {0, 3}:
+        _fail("systemd could not determine whether the feed timer is active.")
+    active = active_result.returncode == 0
+    enabled_result = _run(["systemctl", "is-enabled", TIMER_UNIT], runner=runner)
+    enabled_status = enabled_result.stdout.strip()
+    if enabled_status not in {"enabled", "disabled"}:
+        _fail("systemd could not determine whether the feed timer is enabled.")
+    enabled = enabled_status == "enabled"
+    return active, enabled
+
+
+def _disable_feed_timer(
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    result = _run(["systemctl", "disable", "--now", TIMER_UNIT], runner=runner)
+    if result.returncode != 0:
+        _fail("systemd could not disable the feed timer.")
+    active_result = _run(
+        ["systemctl", "is-active", "--quiet", TIMER_UNIT], runner=runner
+    )
+    if active_result.returncode != 3:
+        _fail("The feed timer is still active after the disable request.")
+
+
+def _restore_timer_state(
+    state: tuple[bool, bool],
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> bool:
+    active, enabled = state
+    enable_command = (
+        ["systemctl", "enable", TIMER_UNIT]
+        if enabled
+        else ["systemctl", "disable", TIMER_UNIT]
+    )
+    if _run(enable_command, runner=runner).returncode != 0:
+        return False
+    active_command = (
+        ["systemctl", "start", TIMER_UNIT]
+        if active
+        else ["systemctl", "stop", TIMER_UNIT]
+    )
+    return _run(active_command, runner=runner).returncode == 0
+
+
+def _wait_for_next_run(
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> str:
+    for attempt in range(NEXT_RUN_RETRIES):
+        result = _run(
+            ["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", TIMER_UNIT],
+            runner=runner,
+        )
+        if result.returncode != 0:
+            _fail("Could not verify the update timer's next run.")
+        next_time = result.stdout.strip()
+        if next_time and next_time.lower() not in {"-", "n/a", "never", "0"}:
+            return next_time[:120]
+        if attempt + 1 < NEXT_RUN_RETRIES:
+            time.sleep(NEXT_RUN_POLL_SECONDS)
+    _fail("The update timer has no scheduled next run.")
+
+
 def get_status(
     *,
     state_file: Path = STATE_FILE,
@@ -224,19 +295,15 @@ def set_schedule(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any]:
     interval = validate_interval(minutes)
+    feeds = xray_ads.read_feed_catalog(FEEDS_FILE, allow_missing=True)
+    if not feeds:
+        _disable_feed_timer(runner)
+        _fail("Add and validate at least one feed before configuring scheduled updates.")
     spec = _schedule_spec(interval)
     analysis = _run(["systemd-analyze", "timespan", spec], runner=runner)
     if analysis.returncode != 0:
         _fail("systemd rejected the requested update interval.")
-    timer_active_before = _run(
-        ["systemctl", "is-active", "--quiet", TIMER_UNIT], runner=runner
-    ).returncode == 0
-    enabled_result = _run(
-        ["systemctl", "is-enabled", TIMER_UNIT], runner=runner
-    )
-    timer_enabled_before = (
-        enabled_result.returncode == 0 and enabled_result.stdout.strip() == "enabled"
-    )
+    timer_active_before, timer_enabled_before = _timer_state(runner)
     previous = None
     if override_path.exists():
         if override_path.is_symlink() or not override_path.is_file():
@@ -246,7 +313,8 @@ def set_schedule(
         "[Timer]\n"
         "OnCalendar=\n"
         "OnBootSec=\n"
-        f"OnBootSec={spec}\n"
+        "OnActiveSec=\n"
+        f"OnActiveSec={spec}\n"
         "OnUnitActiveSec=\n"
         f"OnUnitActiveSec={spec}\n"
         "AccuracySec=1s\n"
@@ -265,12 +333,7 @@ def set_schedule(
             ["systemctl", "is-active", "--quiet", TIMER_UNIT], runner=runner
         ).returncode != 0:
             _fail("The update timer is not active after the change.")
-        next_time = _run(
-            ["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", TIMER_UNIT],
-            runner=runner,
-        )
-        if next_time.returncode != 0 or not next_time.stdout.strip():
-            _fail("The update timer has no scheduled next run.")
+        next_time = _wait_for_next_run(runner)
     except Exception:
         rollback_ok = True
         try:
@@ -298,7 +361,7 @@ def set_schedule(
         if not rollback_ok:
             _fail("The schedule update failed and systemd could not fully restore the previous timer state.")
         raise
-    return {"interval_minutes": interval, "next_run": next_time.stdout.strip()[:120]}
+    return {"interval_minutes": interval, "next_run": next_time}
 
 
 def list_backups(backup_root: Path = BACKUP_DIR) -> list[dict[str, str]]:
@@ -344,16 +407,57 @@ def restore_backup(
         snapshot_dir = backup_root / snapshot_id
         snapshot_dir.mkdir(mode=0o700)
         xray_ads.write_feed_catalog(snapshot_dir / "ads-feeds.json", current_feeds)
+    timer_state = _timer_state(subprocess.run) if not feeds else None
     xray_ads.write_feed_catalog(catalog_file, feeds)
     try:
+        if not feeds:
+            _disable_feed_timer(subprocess.run)
         (updater or apply_feed_update)()
-    except Exception:
+    except (xray_ads.ConfigError, OSError) as exc:
         if old_bytes is None:
             catalog_file.unlink(missing_ok=True)
         else:
             xray_ads._private_write(catalog_file, old_bytes)
-        raise
+        rollback_ok = (
+            timer_state is None
+            or _restore_timer_state(timer_state, subprocess.run)
+        )
+        if not rollback_ok:
+            _fail("Backup restore failed and the previous feed or timer state could not be fully restored.")
+        raise exc
     return {"status": "restored"}
+
+
+def remove_feed(
+    feed_id: Any,
+    *,
+    catalog_file: Path | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    updater: Callable[[], None] | None = None,
+) -> list[dict[str, str]]:
+    catalog_file = FEEDS_FILE if catalog_file is None else catalog_file
+    old_feeds = xray_ads.read_feed_catalog(catalog_file)
+    old_bytes = catalog_file.read_bytes()
+    remaining = [entry for entry in old_feeds if entry["id"] != feed_id]
+    if len(remaining) == len(old_feeds):
+        _fail("The selected feed does not exist.")
+    timer_state = _timer_state(runner) if not remaining else None
+    result = xray_ads.remove_feed_from_catalog(catalog_file, feed_id)
+    update = updater or (lambda: apply_feed_update(runner=runner))
+    try:
+        if not remaining:
+            _disable_feed_timer(runner)
+        update()
+    except (xray_ads.ConfigError, OSError) as exc:
+        xray_ads._private_write(catalog_file, old_bytes)
+        rollback_ok = (
+            timer_state is None
+            or _restore_timer_state(timer_state, runner)
+        )
+        if not rollback_ok:
+            _fail("Feed removal failed and the previous feed or timer state could not be fully restored.")
+        raise exc
+    return result
 
 
 def dispatch(request: Any) -> dict[str, Any]:
@@ -389,10 +493,13 @@ def dispatch(request: Any) -> dict[str, Any]:
         return {"feed": result}
     if action == "remove_feed":
         feed_id = request.get("feed_id")
-        result = xray_ads.remove_feed_from_catalog(FEEDS_FILE, feed_id)
+        result = remove_feed(feed_id)
         append_event(EVENTS_FILE, {"time": _now(), "event": "feed_removed", "feed_id": feed_id})
         return {"feeds": result}
     if action == "apply":
+        if not xray_ads.read_feed_catalog(FEEDS_FILE, allow_missing=True):
+            _disable_feed_timer(subprocess.run)
+            _fail("Add and validate at least one feed before synchronizing.")
         apply_feed_update()
         return {"status": "synchronized"}
     if action == "status":

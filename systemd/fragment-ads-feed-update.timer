@@ -2,7 +2,7 @@
 Description=Synchronize the Fragment Ads feed every five minutes
 
 [Timer]
-OnBootSec=5min
+OnActiveSec=5min
 OnUnitActiveSec=5min
 AccuracySec=1s
 Persistent=true

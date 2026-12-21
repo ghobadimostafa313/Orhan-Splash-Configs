@@ -5,8 +5,15 @@ umask 077
 SOURCE_REF="main"
 ARCHIVE_URL="https://codeload.github.com/ghobadimostafa313/Orhan-Splash-Configs/tar.gz/${SOURCE_REF}"
 TMP_DIR=""
+REMOVE_INSTALLATION=0
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+if [[ "$#" -eq 1 && "$1" == "--remove-installation" ]]; then
+    REMOVE_INSTALLATION=1
+elif [[ "$#" -ne 0 ]]; then
+    die "Unsupported option."
+fi
 
 cleanup() {
     [[ -z "${TMP_DIR}" || ! -d "${TMP_DIR}" ]] || rm -rf -- "${TMP_DIR}"
@@ -28,7 +35,11 @@ esac
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update || die "Could not update Ubuntu package indexes."
-apt-get install -y --no-install-recommends ca-certificates curl python3 \
+bootstrap_packages=(ca-certificates curl python3)
+if (( REMOVE_INSTALLATION == 0 )); then
+    bootstrap_packages+=(git golang-go nodejs npm gcc)
+fi
+apt-get install -y --no-install-recommends "${bootstrap_packages[@]}" \
     || die "Could not install the bootstrap prerequisites."
 python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' \
     || die "Python 3.10 or newer is required."
@@ -110,6 +121,9 @@ PY
 
 for required in \
     install.sh \
+    scripts/remove-installation.sh \
+    scripts/build-panel.sh \
+    scripts/install-panel-patch.sh \
     scripts/xray_ads.py \
     scripts/update-feed.sh \
     assets/sanaei-v3.4.2-xray-template.json \
@@ -118,4 +132,10 @@ for required in \
         || die "The downloaded source archive is incomplete."
 done
 
-bash "${STAGE_DIR}/install.sh"
+if (( REMOVE_INSTALLATION == 1 )); then
+    bash "${STAGE_DIR}/scripts/remove-installation.sh"
+else
+    bash "${STAGE_DIR}/scripts/build-panel.sh"
+    bash "${STAGE_DIR}/install.sh"
+    bash "${STAGE_DIR}/scripts/install-panel-patch.sh"
+fi

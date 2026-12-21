@@ -458,6 +458,30 @@ class FeedPromptTests(unittest.TestCase):
 
 
 class FeedCatalogTests(unittest.TestCase):
+    def test_empty_catalog_can_be_initialized_and_counted(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "ads-feeds.json"
+            installer.initialize_empty_feed_catalog(path)
+            self.assertEqual(installer.read_feed_catalog(path), [])
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve().parents[1] / "scripts" / "xray_ads.py"),
+                    "feed-count",
+                    "--catalog",
+                    str(path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "0")
+            with self.assertRaisesRegex(installer.ConfigError, "already exists"):
+                installer.initialize_empty_feed_catalog(path)
+
     def test_feeds_are_independently_added_replaced_removed_and_redacted(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "ads-feeds.json"
@@ -991,19 +1015,40 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertIn('sudo bash "$bootstrap"', readme)
         self.assertIn("trap 'rm -f \"$bootstrap\"' EXIT", readme)
         self.assertNotIn("bootstrap.sh | sudo bash", readme)
-        self.assertIn("URL HTTPS و فشردن Enter", readme)
+        self.assertIn("URL feed نمی‌پرسد", readme)
+        self.assertNotIn("URL HTTPS و فشردن Enter", readme)
+        self.assertIn("--remove-installation", readme)
         self.assertIn(
             'ARCHIVE_URL="https://codeload.github.com/ghobadimostafa313/Orhan-Splash-Configs/tar.gz/${SOURCE_REF}"',
             bootstrap,
         )
         self.assertIn('SOURCE_REF="main"', bootstrap)
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
+        self.assertIn("scripts/remove-installation.sh", bootstrap)
+        self.assertIn("scripts/build-panel.sh", bootstrap)
+        self.assertIn("scripts/install-panel-patch.sh", bootstrap)
         self.assertIn('bash "${STAGE_DIR}/install.sh"', bootstrap)
-        self.assertIn(
-            'python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"',
-            (root / "install.sh").read_text(encoding="utf-8"),
-        )
+        self.assertNotIn("prompt-feed", (root / "install.sh").read_text(encoding="utf-8"))
         self.assertIn("scripts/build-panel.sh", readme)
+
+    def test_removal_script_requires_confirmation_and_verified_backup_before_deletion(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "scripts" / "remove-installation.sh").read_text(
+            encoding="utf-8"
+        )
+        confirm = script.index('[[ "${confirmation}" == REMOVE-SANAEI-AND-FEEDS ]]')
+        archive = script.index('tar -C / -cpf "${BACKUP_DIR}/server-files.tar"')
+        checksum = script.index('sha256sum --check "${BACKUP_DIR}/server-files.tar.sha256"')
+        compare = script.index('tar -C / -df "${BACKUP_DIR}/server-files.tar"')
+        first_delete = script.index("rm -rf -- /etc/x-ui")
+
+        self.assertLess(confirm, archive)
+        self.assertLess(archive, checksum)
+        self.assertLess(checksum, compare)
+        self.assertLess(compare, first_delete)
+        self.assertIn("A managed application path contains a mount point", script)
+        self.assertIn("x-ui.service is not the expected Sanaei unit", script)
+        self.assertNotIn('rm -rf -- "${', script)
 
     def test_pinned_sanaei_default_template_integrity(self):
         source = (
@@ -1355,17 +1400,16 @@ class StorageAndDatabaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), expected_digest)
 
-    def test_installer_prompt_and_success_output_order(self):
+    def test_installer_creates_empty_catalog_without_prompt_and_reports_credentials(self):
         script = (Path(__file__).resolve().parents[1] / "install.sh").read_text(
             encoding="utf-8"
         )
         panel_started = script.index(
             'systemctl start "${SERVICE}" || die "The newly installed Sanaei service failed to start."'
         )
-        feed_prompt = script.index(
-            'python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"'
+        empty_catalog = script.index(
+            'python3 "${HELPER}" initialize-empty-feed-catalog --output "${FEEDS_FILE}"'
         )
-        feed_sync = script.index('bash /usr/local/sbin/fragment-ads-update-feed')
         print_username = script.index(
             'printf \'Panel username: %s\\n\' "${XUI_USERNAME}"'
         )
@@ -1373,10 +1417,11 @@ class StorageAndDatabaseTests(unittest.TestCase):
             'printf \'Panel password: %s\\n\' "${XUI_PASSWORD}"'
         )
 
-        self.assertLess(panel_started, feed_prompt)
-        self.assertLess(feed_prompt, feed_sync)
-        self.assertLess(feed_sync, print_username)
+        self.assertLess(panel_started, empty_catalog)
+        self.assertLess(empty_catalog, print_username)
         self.assertLess(print_username, print_password)
+        self.assertNotIn('prompt-feed --output "${LEGACY_FEED_FILE}"', script)
+        self.assertIn("scheduled updates remain disabled until a valid feed is added", script)
         self.assertIn("Existing panel credentials were not changed.", script)
 
     def test_feed_timer_defaults_to_five_minutes_with_one_second_accuracy(self):
@@ -1392,12 +1437,12 @@ class StorageAndDatabaseTests(unittest.TestCase):
         timer_settings = [
             line.split("=", maxsplit=1)
             for line in timer.splitlines()
-            if line.startswith(("OnCalendar=", "OnBootSec=", "OnUnitActiveSec=", "AccuracySec="))
+            if line.startswith(("OnCalendar=", "OnBootSec=", "OnActiveSec=", "OnUnitActiveSec=", "AccuracySec="))
         ]
         self.assertEqual(
             timer_settings,
             [
-                ["OnBootSec", "5min"],
+                ["OnActiveSec", "5min"],
                 ["OnUnitActiveSec", "5min"],
                 ["AccuracySec", "1s"],
             ],
@@ -1448,6 +1493,7 @@ class StorageAndDatabaseTests(unittest.TestCase):
             "[[ -x /usr/local/sbin/fragment-ads-update-feed ]]",
             "[[ 1 -eq 1 ]]",
         )
+        helper = helper.replace('[[ -f "${FEED_HELPER}" ]]', "[[ 1 -eq 1 ]]")
         mocks = r"""
 systemctl() {
     printf '%s\n' "$*" >>"$MOCK_CALLS"
@@ -1459,13 +1505,25 @@ systemctl() {
             return 0
             ;;
         is-active) [[ -f "$MOCK_ACTIVE_MARKER" ]] ;;
+        disable)
+            rm -f -- "$MOCK_ACTIVE_MARKER"
+            return 0
+            ;;
         stop)
             [[ "${MOCK_STOP_FAIL:-0}" == 0 ]] || return 1
             rm -f -- "$MOCK_ACTIVE_MARKER"
             ;;
         list-timers)
             [[ "${MOCK_LIST_FAIL:-0}" == 0 ]] || return 1
-            printf '%s\n' "${MOCK_TIMER_LISTING}"
+            list_count=0
+            [[ ! -f "$MOCK_LIST_COUNT_FILE" ]] || list_count="$(cat "$MOCK_LIST_COUNT_FILE")"
+            list_count=$((list_count + 1))
+            printf '%s\n' "$list_count" >"$MOCK_LIST_COUNT_FILE"
+            if [[ "${MOCK_TRANSIENT_NEXT:-0}" == 1 && "$list_count" == 1 ]]; then
+                printf '%s\n' '- 2min Sat 2026-12-19 07:25:00 +0330 3min fragment-ads-feed-update.timer fragment-ads-feed-update.service'
+            else
+                printf '%s\n' "${MOCK_TIMER_LISTING}"
+            fi
             ;;
         *) return 99 ;;
     esac
@@ -1474,6 +1532,8 @@ systemd-analyze() {
     printf '%s\n' "$*" >>"$MOCK_ANALYZE_CALLS"
     [[ "${MOCK_CALENDAR_FAIL:-0}" == 0 ]]
 }
+python3() { printf '%s\n' "${MOCK_FEED_COUNT:-1}"; }
+sleep() { :; }
 install() { return 0; }
 """
 
@@ -1486,6 +1546,8 @@ install() { return 0; }
             list_fail="0",
             initially_active="0",
             stop_fail="0",
+            feed_count="1",
+            transient_next="0",
         ):
             with tempfile.TemporaryDirectory() as temp_dir:
                 work = Path(temp_dir)
@@ -1518,6 +1580,9 @@ install() { return 0; }
                         "MOCK_CALENDAR_FAIL": calendar_fail,
                         "MOCK_LIST_FAIL": list_fail,
                         "MOCK_STOP_FAIL": stop_fail,
+                        "MOCK_FEED_COUNT": feed_count,
+                        "MOCK_TRANSIENT_NEXT": transient_next,
+                        "MOCK_LIST_COUNT_FILE": str(work / "list-count"),
                         "MOCK_ANALYZE_CALLS": str(work / "systemd-analyze.log"),
                     }
                 )
@@ -1563,6 +1628,15 @@ install() { return 0; }
         )
         self.assertEqual(success_analyze_calls, ["timespan 5min"])
 
+        transient, transient_calls, _ = run_helper(transient_next="1")
+        self.assertEqual(transient.returncode, 0, transient.stderr)
+        self.assertEqual(
+            transient_calls.count(
+                "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer"
+            ),
+            2,
+        )
+
         restarted, restarted_calls, _ = run_helper(initially_active="1")
         self.assertEqual(restarted.returncode, 0, restarted.stderr)
         self.assertEqual(
@@ -1586,12 +1660,12 @@ install() { return 0; }
         self.assertNotEqual(activation_failure.returncode, 0)
         self.assertIn("ERROR: could not enable and start the feed timer.", activation_failure.stderr)
         self.assertNotIn("Feed timer is active", activation_failure.stdout)
-        self.assertEqual(
-            activation_calls,
-            ["is-active --quiet fragment-ads-feed-update.timer",
-             "daemon-reload",
-             "enable --now fragment-ads-feed-update.timer"],
-        )
+        self.assertEqual(activation_calls[:3], [
+            "is-active --quiet fragment-ads-feed-update.timer",
+            "daemon-reload",
+            "enable --now fragment-ads-feed-update.timer",
+        ])
+        self.assertEqual(activation_calls[-1], "disable --now fragment-ads-feed-update.timer")
 
         verification_failure, verification_calls, _ = run_helper(active="0")
         self.assertNotEqual(verification_failure.returncode, 0)
@@ -1599,7 +1673,7 @@ install() { return 0; }
         self.assertNotIn("Feed timer is active", verification_failure.stdout)
         self.assertEqual(
             verification_calls[-1],
-            "is-active --quiet fragment-ads-feed-update.timer",
+            "disable --now fragment-ads-feed-update.timer",
         )
 
         elapsed, elapsed_calls, _ = run_helper(next_trigger="-")
@@ -1609,8 +1683,20 @@ install() { return 0; }
         self.assertNotIn("Feed timer is active (every five minutes)", elapsed.stdout)
         self.assertEqual(
             elapsed_calls[-1],
-            "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer",
+            "disable --now fragment-ads-feed-update.timer",
         )
+        self.assertEqual(
+            elapsed_calls.count(
+                "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer"
+            ),
+            10,
+        )
+
+        no_feeds, no_feed_calls, _ = run_helper(feed_count="0")
+        self.assertNotEqual(no_feeds.returncode, 0)
+        self.assertIn("at least one feed", no_feeds.stderr)
+        self.assertIn("disable --now fragment-ads-feed-update.timer", no_feed_calls)
+        self.assertNotIn("enable --now fragment-ads-feed-update.timer", no_feed_calls)
 
         invalid_calendar, invalid_calls, invalid_analyze_calls = run_helper(calendar_fail="1")
         self.assertNotEqual(invalid_calendar.returncode, 0)
@@ -1624,7 +1710,7 @@ install() { return 0; }
         self.assertNotIn("Feed timer is active (every five minutes)", unreadable_list.stdout)
         self.assertEqual(
             unreadable_calls[-1],
-            "list-timers --all --no-legend --no-pager fragment-ads-feed-update.timer",
+            "disable --now fragment-ads-feed-update.timer",
         )
 
     def test_installer_resumes_missing_default_template_without_reinstalling(self):

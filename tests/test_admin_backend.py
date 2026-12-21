@@ -12,6 +12,13 @@ import xray_ads
 
 
 class AdminBackendTests(unittest.TestCase):
+    @staticmethod
+    def write_feed_catalog(path):
+        xray_ads.write_feed_catalog(
+            path,
+            [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}],
+        )
+
     def test_schedule_interval_bounds_and_systemd_application(self):
         for value in (1, 5, 1440):
             self.assertEqual(admin_backend.validate_interval(value), value)
@@ -20,27 +27,46 @@ class AdminBackendTests(unittest.TestCase):
                 admin_backend.validate_interval(value)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            override = Path(temp_dir) / "timer.d" / "override.conf"
+            root = Path(temp_dir)
+            override = root / "timer.d" / "override.conf"
+            catalog = root / "feeds.json"
+            self.write_feed_catalog(catalog)
             calls = []
+            show_count = 0
 
             def runner(args, **_kwargs):
+                nonlocal show_count
                 calls.append(args)
+                if args == ["systemctl", "is-enabled", admin_backend.TIMER_UNIT]:
+                    return subprocess.CompletedProcess(args, 0, "enabled\n", "")
                 if args[0] == "systemctl" and args[1] == "show":
-                    return subprocess.CompletedProcess(args, 0, "2026-12-21 13:30:00\n", "")
+                    show_count += 1
+                    next_run = "-" if show_count == 1 else "2026-12-21 13:30:00"
+                    return subprocess.CompletedProcess(args, 0, f"{next_run}\n", "")
                 return subprocess.CompletedProcess(args, 0, "", "")
 
-            result = admin_backend.set_schedule(10, override_path=override, runner=runner)
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend.time, "sleep"),
+            ):
+                result = admin_backend.set_schedule(10, override_path=override, runner=runner)
 
             self.assertEqual(result["interval_minutes"], 10)
+            self.assertEqual(result["next_run"], "2026-12-21 13:30:00")
             self.assertIn("OnCalendar=\n", override.read_text(encoding="ascii"))
-            self.assertIn("OnBootSec=10min\n", override.read_text(encoding="ascii"))
+            self.assertIn("OnBootSec=\n", override.read_text(encoding="ascii"))
+            self.assertIn("OnActiveSec=10min\n", override.read_text(encoding="ascii"))
             self.assertIn("OnUnitActiveSec=10min\n", override.read_text(encoding="ascii"))
             self.assertIn(["systemctl", "restart", admin_backend.TIMER_UNIT], calls)
             self.assertEqual(calls[0], ["systemd-analyze", "timespan", "10min"])
+            self.assertEqual(show_count, 2)
 
     def test_failed_systemd_reload_restores_previous_schedule(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            override = Path(temp_dir) / "timer.d" / "override.conf"
+            root = Path(temp_dir)
+            override = root / "timer.d" / "override.conf"
+            catalog = root / "feeds.json"
+            self.write_feed_catalog(catalog)
             override.parent.mkdir()
             prior = b"[Timer]\nOnUnitActiveSec=5min\n"
             override.write_bytes(prior)
@@ -48,12 +74,17 @@ class AdminBackendTests(unittest.TestCase):
 
             def runner(args, **_kwargs):
                 calls.append(args)
+                if args == ["systemctl", "is-active", "--quiet", admin_backend.TIMER_UNIT]:
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                if args == ["systemctl", "is-enabled", admin_backend.TIMER_UNIT]:
+                    return subprocess.CompletedProcess(args, 0, "enabled\n", "")
                 if args == ["systemctl", "daemon-reload"] and calls.count(args) == 1:
                     return subprocess.CompletedProcess(args, 1, "", "")
                 return subprocess.CompletedProcess(args, 0, "", "")
 
-            with self.assertRaisesRegex(xray_ads.ConfigError, "could not reload"):
-                admin_backend.set_schedule(15, override_path=override, runner=runner)
+            with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
+                with self.assertRaisesRegex(xray_ads.ConfigError, "could not reload"):
+                    admin_backend.set_schedule(15, override_path=override, runner=runner)
 
             self.assertEqual(override.read_bytes(), prior)
             self.assertGreaterEqual(calls.count(["systemctl", "daemon-reload"]), 2)
@@ -68,7 +99,10 @@ class AdminBackendTests(unittest.TestCase):
 
     def test_failed_schedule_preserves_an_inactive_disabled_timer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            override = Path(temp_dir) / "timer.d" / "override.conf"
+            root = Path(temp_dir)
+            override = root / "timer.d" / "override.conf"
+            catalog = root / "feeds.json"
+            self.write_feed_catalog(catalog)
             calls = []
 
             def runner(args, **_kwargs):
@@ -81,13 +115,33 @@ class AdminBackendTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 1, "", "")
                 return subprocess.CompletedProcess(args, 0, "", "")
 
-            with self.assertRaisesRegex(xray_ads.ConfigError, "could not activate"):
-                admin_backend.set_schedule(15, override_path=override, runner=runner)
+            with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
+                with self.assertRaisesRegex(xray_ads.ConfigError, "could not activate"):
+                    admin_backend.set_schedule(15, override_path=override, runner=runner)
 
             self.assertFalse(override.exists())
             self.assertIn(["systemctl", "stop", admin_backend.TIMER_UNIT], calls)
             self.assertIn(["systemctl", "disable", admin_backend.TIMER_UNIT], calls)
             self.assertNotIn(["systemctl", "restart", admin_backend.TIMER_UNIT], calls)
+
+    def test_schedule_is_refused_and_timer_disabled_when_feed_catalog_is_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = Path(temp_dir) / "feeds.json"
+            xray_ads.initialize_empty_feed_catalog(catalog)
+            calls = []
+
+            def runner(args, **_kwargs):
+                calls.append(args)
+                if args == ["systemctl", "is-active", "--quiet", admin_backend.TIMER_UNIT]:
+                    return subprocess.CompletedProcess(args, 3, "", "")
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
+                with self.assertRaisesRegex(xray_ads.ConfigError, "at least one feed"):
+                    admin_backend.set_schedule(5, runner=runner)
+
+            self.assertIn(["systemctl", "disable", "--now", admin_backend.TIMER_UNIT], calls)
+            self.assertNotIn(["systemd-analyze", "timespan", "5min"], calls)
 
     def test_feed_crud_responses_and_events_never_include_secret_url(self):
         secret_url = "https://feeds.example/secret?token=do-not-show"
@@ -98,6 +152,9 @@ class AdminBackendTests(unittest.TestCase):
                 mock.patch.object(admin_backend, "EVENTS_FILE", root / "events.json"),
                 mock.patch.object(xray_ads, "validate_feed_url", side_effect=lambda value, **_: value),
                 mock.patch.object(xray_ads, "_validate_feed_payload"),
+                mock.patch.object(admin_backend, "apply_feed_update"),
+                mock.patch.object(admin_backend, "_timer_state", return_value=(False, False)),
+                mock.patch.object(admin_backend, "_disable_feed_timer"),
             ):
                 added = admin_backend.dispatch({"action": "add_feed", "url": secret_url})
                 listing = admin_backend.dispatch({"action": "list_feeds"})
@@ -118,6 +175,62 @@ class AdminBackendTests(unittest.TestCase):
             event_text = (root / "events.json").read_text(encoding="utf-8")
             self.assertNotIn("secret", event_text)
             self.assertNotIn("feeds.example", event_text)
+
+    def test_removing_last_feed_disables_timer_then_applies_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "feeds.json"
+            self.write_feed_catalog(catalog)
+            events = root / "events.json"
+            operations = []
+
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend, "EVENTS_FILE", events),
+                mock.patch.object(admin_backend, "_timer_state", return_value=(True, True)),
+                mock.patch.object(
+                    admin_backend,
+                    "_disable_feed_timer",
+                    side_effect=lambda _runner: operations.append("disable"),
+                ),
+                mock.patch.object(
+                    admin_backend,
+                    "apply_feed_update",
+                    side_effect=lambda **_kwargs: operations.append("sync"),
+                ),
+            ):
+                admin_backend.dispatch({
+                    "action": "remove_feed",
+                    "feed_id": "0123456789abcdef",
+                })
+
+            self.assertEqual(operations, ["disable", "sync"])
+            self.assertEqual(xray_ads.read_feed_catalog(catalog), [])
+
+    def test_last_feed_removal_failure_restores_catalog_and_timer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = root / "feeds.json"
+            original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}]
+            xray_ads.write_feed_catalog(catalog, original)
+            with (
+                mock.patch.object(admin_backend, "_timer_state", return_value=(True, True)),
+                mock.patch.object(admin_backend, "_disable_feed_timer"),
+                mock.patch.object(
+                    admin_backend,
+                    "apply_feed_update",
+                    side_effect=xray_ads.ConfigError("sync failed"),
+                ),
+                mock.patch.object(admin_backend, "_restore_timer_state", return_value=True) as restore,
+            ):
+                with self.assertRaisesRegex(xray_ads.ConfigError, "sync failed"):
+                    admin_backend.remove_feed(
+                        original[0]["id"],
+                        catalog_file=catalog,
+                    )
+
+            self.assertEqual(xray_ads.read_feed_catalog(catalog), original)
+            restore.assert_called_once_with((True, True), mock.ANY)
 
     def test_invalid_feed_validation_does_not_create_catalog_or_reveal_url(self):
         secret_url = "https://feeds.example/private?token=secret"

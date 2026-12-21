@@ -680,7 +680,7 @@ new file mode 100644
 index 0000000..b990e37
 --- /dev/null
 +++ b/frontend/src/pages/feeds/FeedsPage.tsx
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,525 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import axios from 'axios';
 +import { useTranslation } from 'react-i18next';
@@ -690,6 +690,7 @@ index 0000000..b990e37
 +  Card,
 +  Col,
 +  ConfigProvider,
++  Empty,
 +  Input,
 +  InputNumber,
 +  Layout,
@@ -1063,7 +1064,19 @@ index 0000000..b990e37
 +                          loading={loading}
 +                          columns={columns}
 +                          dataSource={feeds}
-+                          locale={{ emptyText: t('pages.feeds.noFeeds') }}
++                          locale={{
++                            emptyText: (
++                              <Empty description={t('pages.feeds.noFeeds')}>
++                                <Button
++                                  type="primary"
++                                  icon={<PlusOutlined />}
++                                  onClick={() => { setFeedUrl(''); setFeedModal({ mode: 'add' }); }}
++                                >
++                                  {t('pages.feeds.addFeed')}
++                                </Button>
++                              </Empty>
++                            ),
++                          }}
 +                        />
 +                      </Card>
 +                    </Col>
@@ -1095,6 +1108,7 @@ index 0000000..b990e37
 +                          <Typography.Paragraph type="secondary">{t('pages.feeds.scheduleDescription')}</Typography.Paragraph>
 +                          <Space.Compact block>
 +                            <InputNumber
++                              disabled={feeds.length === 0}
 +                              min={1}
 +                              max={1440}
 +                              precision={0}
@@ -1102,7 +1116,7 @@ index 0000000..b990e37
 +                              onChange={(value) => { if (typeof value === 'number') setIntervalMinutes(value); }}
 +                              aria-label={t('pages.feeds.intervalMinutes')}
 +                            />
-+                            <Button type="primary" loading={savingSchedule} onClick={() => void onScheduleSave()}>
++                            <Button type="primary" disabled={feeds.length === 0} loading={savingSchedule} onClick={() => void onScheduleSave()}>
 +                              {t('save')}
 +                            </Button>
 +                          </Space.Compact>
@@ -1290,7 +1304,7 @@ new file mode 100644
 index 0000000..326acc2
 --- /dev/null
 +++ b/frontend/src/test/feeds_page.test.tsx
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,106 @@
 +import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 +import axios from 'axios';
 +import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1366,6 +1380,36 @@ index 0000000..326acc2
 +    });
 +    await waitFor(() => expect(screen.queryByDisplayValue(secretURL)).toBeNull());
 +  }, 15_000);
++
++  it('shows an add-feed call to action and disables sync controls when empty', async () => {
++    vi.mocked(axios.get).mockImplementation(async (path) => {
++      const url = String(path);
++      const obj = url.endsWith('/list')
++        ? { feeds: [] }
++        : url.endsWith('/status')
++          ? {
++              service_active: true,
++              timer_active: false,
++              timer_enabled: false,
++              next_run: 'not scheduled',
++              interval_minutes: 5,
++              xray_version: 'Xray 26.6.27',
++              xray_healthy: true,
++              last_run_at: 'never',
++              last_result: 'not run',
++              last_success_at: 'never',
++              events: [],
++            }
++          : { backups: [] };
++      return { data: { success: true, obj } } as never;
++    });
++
++    renderPage();
++    expect(await screen.findByText('No feeds configured yet.')).toBeTruthy();
++    expect(screen.getAllByRole('button', { name: 'Add feed' }).length).toBeGreaterThan(1);
++    expect(screen.getByRole('button', { name: 'Sync now' }).hasAttribute('disabled')).toBe(true);
++    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
++  });
 +});
 diff --git a/internal/web/controller/api.go b/internal/web/controller/api.go
 index a4b4a83..0eb1448 100644

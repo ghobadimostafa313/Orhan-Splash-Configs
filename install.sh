@@ -20,6 +20,7 @@ GEO_UPDATED=0
 SERVICE_STOPPED=0
 DROPIN_CREATED=0
 GEO_BACKUP_DIR=""
+TIMER_SETUP_ATTEMPTED=0
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -48,6 +49,10 @@ ensure_private_db() {
 
 cleanup() {
     local status=$?
+    if (( status != 0 && TIMER_SETUP_ATTEMPTED == 1 )); then
+        systemctl disable --now fragment-ads-feed-update.timer \
+            >/dev/null 2>&1 || printf 'Could not disable the feed timer after setup failed.\n' >&2
+    fi
     if (( status != 0 && DROPIN_CREATED == 1 && GEO_UPDATED == 0 )); then
         rm -f -- "${DROPIN}"
         systemctl daemon-reload >/dev/null 2>&1 || true
@@ -92,6 +97,8 @@ source /etc/os-release
 [[ "${ID:-}" == ubuntu ]] || die "Only Ubuntu is supported."
 [[ -d /run/systemd/system ]] || die "A running systemd installation is required."
 command -v flock >/dev/null || die "flock is required."
+exec 8>/run/lock/fragment-ads-clean-reinstall.lock
+flock -n 8 || die "A clean-removal operation is already running."
 exec 9>/run/lock/fragment-ads-install.lock
 flock -n 9 || die "Another installer operation is already running."
 
@@ -292,10 +299,11 @@ elif [[ -e "${LEGACY_FEED_FILE}" || -L "${LEGACY_FEED_FILE}" ]]; then
     python3 "${HELPER}" initialize-feed-catalog \
         --url-file "${LEGACY_FEED_FILE}" --output "${FEEDS_FILE}"
 else
-    python3 "${HELPER}" prompt-feed --output "${LEGACY_FEED_FILE}"
-    python3 "${HELPER}" initialize-feed-catalog \
-        --url-file "${LEGACY_FEED_FILE}" --output "${FEEDS_FILE}"
+    python3 "${HELPER}" initialize-empty-feed-catalog --output "${FEEDS_FILE}"
 fi
+FEED_COUNT="$(python3 "${HELPER}" feed-count --catalog "${FEEDS_FILE}")" \
+    || die "The protected feed catalog could not be validated."
+[[ "${FEED_COUNT}" =~ ^[0-9]+$ ]] || die "The protected feed catalog count is invalid."
 
 TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
 GEO_STAGE="${TMP_DIR}/geodata"
@@ -359,15 +367,20 @@ install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.
 install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.timer" \
     /usr/local/lib/fragment-ads/systemd/fragment-ads-feed-update.timer
 
-if (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
-    bash /usr/local/sbin/fragment-ads-update-feed --bootstrap-default-template
-else
+if (( FEED_COUNT > 0 )); then
     bash /usr/local/sbin/fragment-ads-update-feed
+elif (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
+    bash /usr/local/sbin/fragment-ads-update-feed --bootstrap-default-template
 fi
 if [[ -f "${LEGACY_FEED_FILE}" && ! -L "${LEGACY_FEED_FILE}" ]]; then
     rm -f -- "${LEGACY_FEED_FILE}"
 fi
-/usr/local/sbin/fragment-ads-enable-feed-timer
+if (( FEED_COUNT > 0 )); then
+    TIMER_SETUP_ATTEMPTED=1
+    /usr/local/sbin/fragment-ads-enable-feed-timer
+else
+    printf 'No feeds are configured; scheduled updates remain disabled until a valid feed is added.\n'
+fi
 
 if (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
     panel_settings="$(/usr/local/x-ui/x-ui setting -show true 2>/dev/null)" \
@@ -396,7 +409,11 @@ if (( EXISTING == 0 || RESUME_PARTIAL == 1 )); then
         panel_host="$(hostname -I 2>/dev/null \
             | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {print $i; exit}}')"
     fi
-    printf 'Sanaei %s setup and ads-only routing are configured.\n' "${SANAEI_RELEASE}"
+    if (( FEED_COUNT > 0 )); then
+        printf 'Sanaei %s setup and ads-only routing are configured.\n' "${SANAEI_RELEASE}"
+    else
+        printf 'Sanaei %s setup is complete with an empty feed catalog.\n' "${SANAEI_RELEASE}"
+    fi
     if [[ -n "${panel_host}" ]]; then
         printf 'Panel URL: %s://%s:%s%s\n' \
             "${panel_scheme}" "${panel_host}" "${panel_port}" "${panel_path}"
