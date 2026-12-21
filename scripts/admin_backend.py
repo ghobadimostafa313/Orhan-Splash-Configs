@@ -222,16 +222,25 @@ def _timer_next_run(
             "--full",
             TIMER_UNIT,
         ],
+        env={**os.environ, "LC_ALL": "C", "SYSTEMD_COLORS": "0"},
         runner=runner,
     )
     if result.returncode != 0:
         return False, ""
     for line in result.stdout.splitlines():
-        columns = re.split(r"\s{2,}", line.strip())
-        if len(columns) >= 5 and columns[4] == TIMER_UNIT:
-            next_time = columns[0]
-            if next_time and next_time.lower() not in {"-", "n/a", "never", "0"}:
-                return True, next_time[:120]
+        fields = line.split()
+        if TIMER_UNIT not in fields:
+            continue
+        unit_index = fields.index(TIMER_UNIT)
+        if (
+            unit_index < 4
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fields[1])
+            or not re.fullmatch(r"\d{2}:\d{2}:\d{2}", fields[2])
+        ):
+            continue
+        next_time = " ".join(fields[:4])
+        if next_time.lower() not in {"-", "n/a", "never", "0"}:
+            return True, next_time[:120]
     return True, ""
 
 

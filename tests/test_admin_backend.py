@@ -68,8 +68,8 @@ class AdminBackendTests(unittest.TestCase):
             catalog = root / "feeds.json"
             self.write_feed_catalog(catalog)
             next_run = (
-                "Mon 2026-12-21 12:22:23 UTC  4min left  n/a  n/a  "
-                f"{admin_backend.TIMER_UNIT}  {admin_backend.FEED_SERVICE_UNIT}\n"
+                "Mon 2026-12-21 12:27:52 UTC 1min 23s left - - "
+                f"{admin_backend.TIMER_UNIT} {admin_backend.FEED_SERVICE_UNIT}\n"
             )
             calls = []
 
@@ -92,10 +92,13 @@ class AdminBackendTests(unittest.TestCase):
 
             with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
                 result = admin_backend.set_schedule(
-                    10, override_path=override, runner=runner
+                    2, override_path=override, runner=runner
                 )
 
-            self.assertEqual(result["next_run"], "Mon 2026-12-21 12:22:23 UTC")
+            self.assertEqual(result["interval_minutes"], 2)
+            self.assertEqual(result["next_run"], "Mon 2026-12-21 12:27:52 UTC")
+            self.assertIn("OnActiveSec=2min\n", override.read_text(encoding="ascii"))
+            self.assertIn("OnUnitActiveSec=2min\n", override.read_text(encoding="ascii"))
             self.assertIn(
                 [
                     "systemctl",
