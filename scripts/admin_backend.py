@@ -199,19 +199,51 @@ def _restore_timer_state(
     return _run(active_command, runner=runner).returncode == 0
 
 
+def _timer_next_run(
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> tuple[bool, str]:
+    result = _run(
+        ["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", TIMER_UNIT],
+        runner=runner,
+    )
+    if result.returncode != 0:
+        return False, ""
+    next_time = result.stdout.strip()
+    if next_time and next_time.lower() not in {"-", "n/a", "never", "0"}:
+        return True, next_time[:120]
+
+    result = _run(
+        [
+            "systemctl",
+            "list-timers",
+            "--all",
+            "--no-legend",
+            "--no-pager",
+            "--full",
+            TIMER_UNIT,
+        ],
+        runner=runner,
+    )
+    if result.returncode != 0:
+        return False, ""
+    for line in result.stdout.splitlines():
+        columns = re.split(r"\s{2,}", line.strip())
+        if len(columns) >= 5 and columns[4] == TIMER_UNIT:
+            next_time = columns[0]
+            if next_time and next_time.lower() not in {"-", "n/a", "never", "0"}:
+                return True, next_time[:120]
+    return True, ""
+
+
 def _wait_for_next_run(
     runner: Callable[..., subprocess.CompletedProcess[str]],
 ) -> str:
     for attempt in range(NEXT_RUN_RETRIES):
-        result = _run(
-            ["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", TIMER_UNIT],
-            runner=runner,
-        )
-        if result.returncode != 0:
+        query_succeeded, next_time = _timer_next_run(runner)
+        if not query_succeeded:
             _fail("Could not verify the update timer's next run.")
-        next_time = result.stdout.strip()
-        if next_time and next_time.lower() not in {"-", "n/a", "never", "0"}:
-            return next_time[:120]
+        if next_time:
+            return next_time
         if attempt + 1 < NEXT_RUN_RETRIES:
             time.sleep(NEXT_RUN_POLL_SECONDS)
     _fail("The update timer has no scheduled next run.")
@@ -265,9 +297,7 @@ def get_status(
             runner=runner,
         )
         xray_healthy = result.returncode == 0
-    next_run = command_text(
-        ["systemctl", "show", "-p", "NextElapseUSecRealtime", "--value", TIMER_UNIT]
-    )
+    _, next_run = _timer_next_run(runner)
     interval = 5
     if TIMER_OVERRIDE.is_file() and not TIMER_OVERRIDE.is_symlink():
         try:

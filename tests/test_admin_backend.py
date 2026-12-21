@@ -61,6 +61,54 @@ class AdminBackendTests(unittest.TestCase):
             self.assertEqual(calls[0], ["systemd-analyze", "timespan", "10min"])
             self.assertEqual(show_count, 2)
 
+    def test_schedule_accepts_monotonic_timer_with_next_run(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            override = root / "timer.d" / "override.conf"
+            catalog = root / "feeds.json"
+            self.write_feed_catalog(catalog)
+            next_run = (
+                "Mon 2026-12-21 12:22:23 UTC  4min left  n/a  n/a  "
+                f"{admin_backend.TIMER_UNIT}  {admin_backend.FEED_SERVICE_UNIT}\n"
+            )
+            calls = []
+
+            def runner(args, **_kwargs):
+                calls.append(args)
+                if args == [
+                    "systemctl",
+                    "show",
+                    "-p",
+                    "NextElapseUSecRealtime",
+                    "--value",
+                    admin_backend.TIMER_UNIT,
+                ]:
+                    return subprocess.CompletedProcess(args, 0, "-\n", "")
+                if args[:2] == ["systemctl", "list-timers"]:
+                    return subprocess.CompletedProcess(args, 0, next_run, "")
+                if args == ["systemctl", "is-enabled", admin_backend.TIMER_UNIT]:
+                    return subprocess.CompletedProcess(args, 0, "enabled\n", "")
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
+                result = admin_backend.set_schedule(
+                    10, override_path=override, runner=runner
+                )
+
+            self.assertEqual(result["next_run"], "Mon 2026-12-21 12:22:23 UTC")
+            self.assertIn(
+                [
+                    "systemctl",
+                    "list-timers",
+                    "--all",
+                    "--no-legend",
+                    "--no-pager",
+                    "--full",
+                    admin_backend.TIMER_UNIT,
+                ],
+                calls,
+            )
+
     def test_failed_systemd_reload_restores_previous_schedule(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
