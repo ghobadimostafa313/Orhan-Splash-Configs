@@ -30,7 +30,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git golang-go nodejs npm gcc python3
+            ca-certificates git golang-go nodejs npm build-essential python3
       - name: Checkout the triggering commit
         run: |
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"

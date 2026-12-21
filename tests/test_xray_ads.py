@@ -1025,6 +1025,10 @@ class StorageAndDatabaseTests(unittest.TestCase):
         )
         self.assertIn('SOURCE_REF="main"', bootstrap)
         self.assertIn("apt-get install -y --no-install-recommends", bootstrap)
+        self.assertIn(
+            "bootstrap_packages+=(git golang-go nodejs npm build-essential)",
+            bootstrap,
+        )
         self.assertIn("scripts/remove-installation.sh", bootstrap)
         self.assertIn("scripts/build-panel.sh", bootstrap)
         self.assertIn("scripts/compat-typescript-loader.mjs", bootstrap)
