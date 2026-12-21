@@ -33,6 +33,7 @@ jobs:
             ca-certificates git golang-go nodejs npm gcc python3
       - name: Checkout the triggering commit
         run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --quiet --depth 1 origin "${GITHUB_SHA}"
