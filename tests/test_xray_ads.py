@@ -632,6 +632,7 @@ class FeedRefreshTests(unittest.TestCase):
             url_file.write_text(
                 "https://feed.example.net/current.json\n", encoding="utf-8"
             )
+            url_file.chmod(0o600)
             template = template_fixture()
             template["outbounds"].extend(
                 [
@@ -1782,6 +1783,7 @@ install() { return 0; }
         with tempfile.TemporaryDirectory() as temp_dir:
             xray = Path(temp_dir) / "xray"
             xray.write_bytes(b"fixture")
+            xray.chmod(0o700)
             with mock.patch.object(
                 installer.subprocess,
                 "run",
