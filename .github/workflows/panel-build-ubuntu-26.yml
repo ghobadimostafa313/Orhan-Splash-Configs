@@ -20,16 +20,23 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
     timeout-minutes: 45
     env:
       PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     steps:
-      - uses: actions/checkout@v4
       - name: Install Ubuntu build packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends git golang-go nodejs npm gcc python3
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git golang-go nodejs npm gcc python3
+      - name: Checkout the triggering commit
+        run: |
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet --depth 1 origin "${GITHUB_SHA}"
+          git checkout --quiet --detach FETCH_HEAD
       - name: Check Ubuntu and apt Node.js
         run: |
           . /etc/os-release
@@ -37,8 +44,9 @@ jobs:
           test "${VERSION_ID}" = 26.04
           printf 'Ubuntu %s, Node %s, npm %s\n' \
             "${VERSION_ID}" "$(node --version)" "$(npm --version)"
+          test "$(node --version | cut -c1-3)" = "v22"
       - name: Ensure npm 10
-        run: sudo env PATH="${PATH}" bash scripts/ensure-npm.sh
+        run: bash scripts/ensure-npm.sh
       - name: Run focused compatibility tests
         run: python3 -m unittest discover -s tests -p 'test_panel_node_compat.py' -v
       - name: Build pinned Sanaei panel
