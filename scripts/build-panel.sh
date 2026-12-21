@@ -39,6 +39,11 @@ git -C "${SOURCE_DIR}" apply --check "${PATCH_FILE}" \
     || die "The pinned patch does not apply cleanly to Sanaei ${UPSTREAM_TAG}."
 git -C "${SOURCE_DIR}" apply "${PATCH_FILE}"
 
+(
+    cd "${SOURCE_DIR}"
+    go test ./internal/web/controller
+)
+
 install -m 0644 "${ROOT_DIR}/scripts/compat-typescript-loader.mjs" \
     "${SOURCE_DIR}/frontend/scripts/compat-typescript-loader.mjs"
 python3 "${ROOT_DIR}/scripts/patch-panel-api-build.py" \

@@ -127,9 +127,13 @@ for required in \
     scripts/ensure-npm.sh \
     scripts/install-panel-patch.sh \
     scripts/patch-panel-api-build.py \
+    scripts/admin_backend.py \
     scripts/xray_ads.py \
+    scripts/enable-feed-timer.sh \
     scripts/update-feed.sh \
+    scripts/update-geodata.sh \
     assets/sanaei-v3.4.2-xray-template.json \
+    systemd/fragment-ads-feed-update.service \
     systemd/fragment-ads-feed-update.timer; do
     [[ -f "${STAGE_DIR}/${required}" && ! -L "${STAGE_DIR}/${required}" ]] \
         || die "The downloaded source archive is incomplete."

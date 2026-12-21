@@ -143,6 +143,32 @@ class AdminBackendTests(unittest.TestCase):
             self.assertIn(["systemctl", "disable", "--now", admin_backend.TIMER_UNIT], calls)
             self.assertNotIn(["systemd-analyze", "timespan", "5min"], calls)
 
+    def test_missing_timer_does_not_stop_panel_or_change_feed_catalog(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = Path(temp_dir) / "feeds.json"
+            original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}]
+            xray_ads.write_feed_catalog(catalog, original)
+            calls = []
+
+            def runner(args, **_kwargs):
+                calls.append(args)
+                if args == ["systemd-analyze", "timespan", "10min"]:
+                    return subprocess.CompletedProcess(args, 0, "10min", "")
+                return subprocess.CompletedProcess(args, 4, "", "Unit not found")
+
+            with mock.patch.object(admin_backend, "FEEDS_FILE", catalog):
+                with self.assertRaisesRegex(
+                    xray_ads.ConfigError, "could not determine whether the feed timer is active"
+                ):
+                    admin_backend.set_schedule(10, runner=runner)
+
+            self.assertEqual(xray_ads.read_feed_catalog(catalog), original)
+            self.assertEqual(calls, [
+                ["systemd-analyze", "timespan", "10min"],
+                ["systemctl", "is-active", "--quiet", admin_backend.TIMER_UNIT],
+            ])
+            self.assertNotIn(["systemctl", "stop", admin_backend.SERVICE_UNIT], calls)
+
     def test_feed_crud_responses_and_events_never_include_secret_url(self):
         secret_url = "https://feeds.example/secret?token=do-not-show"
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -305,8 +331,49 @@ class AdminBackendTests(unittest.TestCase):
 
             self.assertEqual(second["last_result"], "failed")
             self.assertEqual(second["last_success_at"], first["last_success_at"])
+            self.assertNotEqual(second["run_id"], first["run_id"])
             self.assertEqual(event_rows[-1]["event"], "sync_failed")
             self.assertNotIn("url", json.dumps(event_rows))
+
+    def test_apply_action_queues_sync_outside_panel_service(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = Path(temp_dir) / "feeds.json"
+            self.write_feed_catalog(catalog)
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend, "apply_feed_update") as updater,
+            ):
+                result = admin_backend.dispatch({"action": "apply"})
+
+            self.assertEqual(result, {"status": "synchronizing"})
+            updater.assert_called_once_with(via_service=True)
+
+    def test_sync_uses_independent_systemd_service_and_preserves_catalog_on_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = Path(temp_dir) / "feeds.json"
+            original = [{"id": "0123456789abcdef", "url": "https://feed.example/config.json"}]
+            xray_ads.write_feed_catalog(catalog, original)
+            calls = []
+
+            def runner(args, **_kwargs):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, 1, "", "Unit not found")
+
+            with (
+                mock.patch.object(admin_backend, "FEEDS_FILE", catalog),
+                mock.patch.object(admin_backend, "UPDATE_COMMAND", "/usr/local/sbin/unused"),
+            ):
+                with self.assertRaisesRegex(
+                    xray_ads.ConfigError, "previous active Xray configuration was preserved"
+                ):
+                    admin_backend.apply_feed_update(runner=runner, via_service=True)
+
+            self.assertEqual(xray_ads.read_feed_catalog(catalog), original)
+            self.assertEqual(
+                calls,
+                [["systemctl", "start", "--no-block", admin_backend.FEED_SERVICE_UNIT]],
+            )
+            self.assertNotIn(["systemctl", "stop", admin_backend.SERVICE_UNIT], calls)
 
 
 if __name__ == "__main__":

@@ -680,7 +680,7 @@ new file mode 100644
 index 0000000..b990e37
 --- /dev/null
 +++ b/frontend/src/pages/feeds/FeedsPage.tsx
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,547 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import axios from 'axios';
 +import { useTranslation } from 'react-i18next';
@@ -741,6 +741,7 @@ index 0000000..b990e37
 +  xray_version: string;
 +  xray_healthy: boolean;
 +  last_run_at: string;
++  run_id: string;
 +  last_result: string;
 +  last_success_at: string;
 +  events: Array<{ time: string; event: string }>;
@@ -866,17 +867,38 @@ index 0000000..b990e37
 +  }, [messageApi, modal, refresh, t]);
 +
 +  const onSync = useCallback(async () => {
++    const previousRunId = status?.run_id ?? '';
 +    setSyncing(true);
 +    const response = await feedRequest('POST', `${API}/sync`);
-+    setSyncing(false);
 +    if (!response.success) {
++      setSyncing(false);
++      messageApi.error(t('pages.feeds.syncFailed'));
++      await refresh();
++      return;
++    }
++    const deadline = Date.now() + 5 * 60 * 1000;
++    let completedStatus: FeedStatus | null = null;
++    while (Date.now() < deadline) {
++      await new Promise((resolve) => window.setTimeout(resolve, 2000));
++      const statusResponse = await feedRequest<FeedStatus>('GET', `${API}/status`);
++      if (
++        statusResponse.success
++        && statusResponse.obj
++        && statusResponse.obj.run_id !== previousRunId
++      ) {
++        completedStatus = statusResponse.obj;
++        break;
++      }
++    }
++    setSyncing(false);
++    if (!completedStatus || completedStatus.last_result !== 'success') {
 +      messageApi.error(t('pages.feeds.syncFailed'));
 +      await refresh();
 +      return;
 +    }
 +    messageApi.success(t('pages.feeds.syncComplete'));
 +    await refresh();
-+  }, [messageApi, refresh, t]);
++  }, [messageApi, refresh, status, t]);
 +
 +  const onScheduleSave = useCallback(async () => {
 +    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 1440) {
@@ -1443,7 +1465,7 @@ new file mode 100644
 index 0000000..729e58c
 --- /dev/null
 +++ b/internal/web/controller/feed.go
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,208 @@
 +package controller
 +
 +import (
@@ -1463,10 +1485,11 @@ index 0000000..729e58c
 +
 +const (
 +	feedHelperPython = "/usr/bin/python3"
-+	feedHelperScript = "/usr/local/lib/fragment-ads/admin_backend.py"
 +	maxFeedRequest   = 8 * 1024
 +	maxFeedResponse  = 1024 * 1024
 +)
++
++var feedHelperScript = "/usr/local/lib/fragment-ads/admin_backend.py"
 +
 +var (
 +	feedIDPattern   = regexp.MustCompile(`^[0-9a-f]{16}$`)
@@ -1529,6 +1552,10 @@ index 0000000..729e58c
 +	cmd.Stderr = io.Discard
 +	runErr := cmd.Run()
 +	if output.overflow {
++		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager helper could not complete the request"))
++		return
++	}
++	if runErr != nil && output.Len() == 0 {
 +		jsonMsg(c, "The feed manager operation failed.", errors.New("the local feed manager helper could not complete the request"))
 +		return
 +	}
@@ -1652,13 +1679,17 @@ new file mode 100644
 index 0000000..8dec838
 --- /dev/null
 +++ b/internal/web/controller/feed_test.go
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,99 @@
 +package controller
 +
 +import (
 +	"net/http"
 +	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
 +	"testing"
++	"time"
 +
 +	"github.com/gin-contrib/sessions"
 +	"github.com/gin-contrib/sessions/cookie"
@@ -1710,6 +1741,42 @@ index 0000000..8dec838
 +	engine.ServeHTTP(response, request)
 +	if response.Code != http.StatusForbidden {
 +		t.Fatalf("feed sync without CSRF token returned %d, want 403", response.Code)
++	}
++}
++
++func TestFeedController_MissingHelperReturnsError(t *testing.T) {
++	previous := feedHelperScript
++	feedHelperScript = filepath.Join(t.TempDir(), "missing-admin-backend.py")
++	t.Cleanup(func() { feedHelperScript = previous })
++
++	gin.SetMode(gin.TestMode)
++	recorder := httptest.NewRecorder()
++	ctx, _ := gin.CreateTestContext(recorder)
++	ctx.Request = httptest.NewRequest(http.MethodPost, "/panel/api/feeds/sync", nil)
++	(&feedController{}).respond(ctx, "apply", nil, time.Second)
++
++	if !strings.Contains(recorder.Body.String(), "helper could not complete") {
++		t.Fatalf("missing helper response = %q", recorder.Body.String())
++	}
++}
++
++func TestFeedController_InvalidHelperResponseReturnsError(t *testing.T) {
++	helper := filepath.Join(t.TempDir(), "admin-backend.py")
++	if err := os.WriteFile(helper, []byte("print('not json')\n"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	previous := feedHelperScript
++	feedHelperScript = helper
++	t.Cleanup(func() { feedHelperScript = previous })
++
++	gin.SetMode(gin.TestMode)
++	recorder := httptest.NewRecorder()
++	ctx, _ := gin.CreateTestContext(recorder)
++	ctx.Request = httptest.NewRequest(http.MethodPost, "/panel/api/feeds/sync", nil)
++	(&feedController{}).respond(ctx, "apply", nil, time.Second)
++
++	if !strings.Contains(recorder.Body.String(), "invalid response") {
++		t.Fatalf("invalid helper response = %q", recorder.Body.String())
 +	}
 +}
 diff --git a/internal/web/translation/ar-EG.json b/internal/web/translation/ar-EG.json

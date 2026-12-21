@@ -7,12 +7,19 @@ on:
     paths:
       - .github/workflows/panel-build-ubuntu-26.yml
       - bootstrap.sh
+      - install.sh
       - patches/sanaei-v3.4.2.patch
       - scripts/build-panel.sh
+      - scripts/admin_backend.py
       - scripts/compat-typescript-loader.mjs
+      - scripts/enable-feed-timer.sh
       - scripts/ensure-npm.sh
       - scripts/patch-panel-api-build.py
+      - scripts/update-feed.sh
+      - scripts/update-geodata.sh
       - assets/fonts/**
+      - systemd/fragment-ads-feed-update.service
+      - systemd/fragment-ads-feed-update.timer
       - tests/**
 
 permissions:
@@ -48,7 +55,7 @@ jobs:
           test "$(node --version | cut -c1-3)" = "v22"
       - name: Ensure npm 10
         run: bash scripts/ensure-npm.sh
-      - name: Run focused compatibility tests
-        run: python3 -m unittest discover -s tests -p 'test_panel_node_compat.py' -v
+      - name: Run repository tests
+        run: python3 -m unittest discover -s tests -v
       - name: Build pinned Sanaei panel
         run: bash scripts/build-panel.sh

@@ -1747,6 +1747,7 @@ install() { return 0; }
     def test_installer_installs_executable_helper_for_update_utilities(self):
         root = Path(__file__).resolve().parents[1]
         installer_script = (root / "install.sh").read_text(encoding="utf-8")
+        bootstrap_script = (root / "bootstrap.sh").read_text(encoding="utf-8")
         for name in ("update-feed.sh", "update-geodata.sh"):
             update_script = (root / "scripts" / name).read_text(encoding="utf-8")
             self.assertIn('[[ -x "${HELPER}"', update_script)
@@ -1760,6 +1761,22 @@ install() { return 0; }
             "/usr/local/lib/fragment-ads/admin_backend.py",
             installer_script,
         )
+        service_install = installer_script.index(
+            "/etc/systemd/system/fragment-ads-feed-update.service"
+        )
+        timer_install = installer_script.index(
+            "/etc/systemd/system/fragment-ads-feed-update.timer"
+        )
+        feeds_condition = installer_script.index("if (( FEED_COUNT > 0 )); then")
+        self.assertLess(service_install, feeds_condition)
+        self.assertLess(timer_install, feeds_condition)
+        for required in (
+            "scripts/admin_backend.py",
+            "scripts/enable-feed-timer.sh",
+            "systemd/fragment-ads-feed-update.service",
+            "systemd/fragment-ads-feed-update.timer",
+        ):
+            self.assertIn(required, bootstrap_script)
 
     def test_existing_panel_xray_version_gate(self):
         with tempfile.TemporaryDirectory() as temp_dir:

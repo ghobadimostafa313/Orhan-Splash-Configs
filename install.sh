@@ -366,6 +366,11 @@ install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.
     /usr/local/lib/fragment-ads/systemd/fragment-ads-feed-update.service
 install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.timer" \
     /usr/local/lib/fragment-ads/systemd/fragment-ads-feed-update.timer
+install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.service" \
+    /etc/systemd/system/fragment-ads-feed-update.service
+install -o root -g root -m 0644 "${SCRIPT_DIR}/systemd/fragment-ads-feed-update.timer" \
+    /etc/systemd/system/fragment-ads-feed-update.timer
+systemctl daemon-reload || die "systemd could not load the feed manager units."
 
 if (( FEED_COUNT > 0 )); then
     bash /usr/local/sbin/fragment-ads-update-feed

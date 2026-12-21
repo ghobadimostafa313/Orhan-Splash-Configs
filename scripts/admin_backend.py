@@ -27,6 +27,7 @@ TIMER_OVERRIDE = Path(
     "/etc/systemd/system/fragment-ads-feed-update.timer.d/override.conf"
 )
 UPDATE_COMMAND = "/usr/local/sbin/fragment-ads-update-feed"
+FEED_SERVICE_UNIT = "fragment-ads-feed-update.service"
 TIMER_UNIT = "fragment-ads-feed-update.timer"
 SERVICE_UNIT = "x-ui.service"
 INTERVAL_MIN = 1
@@ -106,6 +107,7 @@ def record_sync_status(
     now = _now()
     result = {
         "last_run_at": now,
+        "run_id": os.urandom(16).hex(),
         "last_result": "success" if success else "failed",
         "last_success_at": now if success else previous.get("last_success_at"),
     }
@@ -132,8 +134,17 @@ def _run(
         _fail("The requested system operation failed.")
 
 
-def apply_feed_update(*, runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> None:
-    result = _run([UPDATE_COMMAND], timeout=300, runner=runner)
+def apply_feed_update(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    via_service: bool = False,
+) -> None:
+    command = (
+        ["systemctl", "start", "--no-block", FEED_SERVICE_UNIT]
+        if via_service
+        else [UPDATE_COMMAND]
+    )
+    result = _run(command, timeout=300, runner=runner)
     if result.returncode != 0:
         _fail("Feed synchronization failed; the previous active Xray configuration was preserved.")
 
@@ -277,6 +288,7 @@ def get_status(
         "xray_version": version.splitlines()[0][:80] if version else "unavailable",
         "xray_healthy": xray_healthy,
         "last_run_at": last_run.get("last_run_at", "never"),
+        "run_id": last_run.get("run_id", ""),
         "last_result": last_run.get("last_result", "not run"),
         "last_success_at": last_run.get("last_success_at", "never"),
         "events": events,
@@ -500,8 +512,8 @@ def dispatch(request: Any) -> dict[str, Any]:
         if not xray_ads.read_feed_catalog(FEEDS_FILE, allow_missing=True):
             _disable_feed_timer(subprocess.run)
             _fail("Add and validate at least one feed before synchronizing.")
-        apply_feed_update()
-        return {"status": "synchronized"}
+        apply_feed_update(via_service=True)
+        return {"status": "synchronizing"}
     if action == "status":
         return get_status()
     if action == "set_schedule":

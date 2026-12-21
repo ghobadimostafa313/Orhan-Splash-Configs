@@ -16,4 +16,4 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ReadWritePaths=/etc/x-ui /opt/xui-egress /run/lock
+ReadWritePaths=/etc/x-ui /opt/xui-egress /run/lock /var/lib/fragment-ads
